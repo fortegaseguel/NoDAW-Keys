@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+project(nodaw CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(MOTORES ${CMAKE_CURRENT_SOURCE_DIR}/../../../../motores)   # los prepara motores.sh
+add_subdirectory(${MOTORES}/oboe ${CMAKE_BINARY_DIR}/oboe)
+add_library(fluidsynth SHARED IMPORTED)
+set_target_properties(fluidsynth PROPERTIES IMPORTED_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}/libfluidsynth.so)
+add_library(nodaw SHARED puente.cpp)
+target_include_directories(nodaw PRIVATE ${MOTORES}/include)
+target_compile_options(nodaw PRIVATE -O2 -Wall)
+target_link_libraries(nodaw oboe fluidsynth log)
+target_link_options(nodaw PRIVATE -Wl,-z,max-page-size=16384)

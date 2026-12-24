@@ -1,0 +1,7 @@
+*.iml
+.gradle/
+build/
+motores/
+app/src/main/jniLibs/
+app/.cxx/
+local.properties

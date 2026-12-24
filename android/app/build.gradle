@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' }
+
+// La interfaz es la misma página web de la raíz del repositorio
+def web = layout.buildDirectory.dir('web')
+tasks.register('copiarWeb', Sync) {
+    from(rootDir.parentFile) { include '*.html', '*.css', '*.js', '*.sf2', '*.woff2', '*.svg', 'LICENSE*'; exclude 'spessasynth*.js' }
+    into web
+}
+
+android {
+    namespace 'cl.chungungolabs.nodaw'
+    compileSdk 35
+    ndkVersion '27.0.12077973'
+    defaultConfig {
+        applicationId 'cl.chungungolabs.nodaw.prueba'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+        externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_shared', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON' } }
+    }
+    // Llave solo para versiones de prueba: permite actualizar sin desinstalar. La versión definitiva usará una llave privada.
+    signingConfigs { prueba { storeFile file('../prueba.jks'); storePassword 'nodaw-prueba'; keyAlias 'prueba'; keyPassword 'nodaw-prueba' } }
+    buildTypes { release { signingConfig signingConfigs.prueba; minifyEnabled false } }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    sourceSets { main { assets.srcDir web } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    androidResources { noCompress 'sf2' }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+tasks.named('preBuild') { dependsOn 'copiarWeb' }

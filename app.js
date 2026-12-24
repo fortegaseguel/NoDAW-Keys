@@ -1,7 +1,8 @@
-import { WorkletSynthesizer } from './spessasynth_lib.js';
+import { host, native, NativeSynth, meter as nativeMeter, status, refresh, loadSound, copyFile } from './nativo.js';
+const { WorkletSynthesizer } = native ? {} : await import('./spessasynth_lib.js');
 
 const $ = id => document.getElementById(id);
-const BLOCK = 128, MAXBUF = 2048;  // el buffer se ajusta en bloques de 128 muestras
+let BLOCK = 128, MAXBUF = 2048;  // el buffer se ajusta en bloques de 128 muestras
 const BANKS = 112;               // espacio de bancos MIDI que se reparten los SF2 cargados
 // Tres grupos de canales: al cambiar de preset, las notas sostenidas terminan en el grupo anterior.
 // Se salta el canal 10 (índice 9), reservado a percusión.
@@ -82,7 +83,7 @@ async function loadLibrary() {
   if (files.size) return;
   try {
     const [k, v] = [await idb('files', 'readonly', s => s.getAllKeys()), await idb('files', 'readonly', s => s.getAll())];
-    k.forEach((id, i) => files.set(id, v[i]));
+    k.forEach((id, i) => { if (!native || host.hasFile(id)) files.set(id, v[i]); });
     if (old?.ch) for (let i = 0; i < 5; i++) {       // sonidos de la versión anterior
       const f = await idb('sf', 'readonly', s => s.get(i));
       if (f) { const id = await addFile(f); S.scenes[0].ch[i].snd = id; if (S.cur === S.scenes[0].id) layers[i].snd = id; }
@@ -93,6 +94,10 @@ async function loadLibrary() {
 async function addFile(file) {
   for (const [id, f] of files) if (f.name === file.name && f.file.size === file.size) return id;
   const id = 'f' + uid(), rec = { name: file.name, file };
+  if (native) {                            // el archivo vive en la carpeta de la app; aquí queda solo su ficha
+    if (!await copyFile(id, file, p => { $('chm').textContent = `Guardando ${file.name}… ${Math.round(p * 100)} %`; })) throw new Error('No se pudo guardar en el teléfono. Revisa el espacio libre.');
+    rec.file = { size: file.size };
+  }
   files.set(id, rec);
   try { await idb('files', 'readwrite', s => s.put(rec, id)); rec.kept = true; navigator.storage?.persist?.(); } catch { rec.kept = false; }
   return id;
@@ -124,7 +129,7 @@ async function bankSpan(blob) {
 }
 
 /* ---------- Reverb ---------- */
-let bus, conv, revOut, revOn = false, revT = 0;
+let bus, conv, revOut, lastRev, lastOut, revOn = false, revT = 0;
 function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscurece, como una sala
   const n = Math.round(c.sampleRate * secs), pre = Math.round(c.sampleRate * .012), b = new AudioBuffer({ length: n + pre, numberOfChannels: 2, sampleRate: c.sampleRate });
   for (let k = 0; k < 2; k++) {
@@ -137,9 +142,10 @@ function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscu
   }
   return b;
 }
-function setRoom(k) { room = k; if (ctx && revOut) { bus.disconnect(); conv?.disconnect(); conv = new ConvolverNode(ctx, { buffer: impulse(ctx, ROOMS[k]) }); conv.connect(revOut); revOn = false; } save(); }
+function setRoom(k) { room = k; if (native) host.room(k); else if (ctx && revOut) { bus.disconnect(); conv?.disconnect(); conv = new ConvolverNode(ctx, { buffer: impulse(ctx, ROOMS[k]) }); conv.connect(revOut); revOn = false; } save(); }
 function rampRev() {                       // con el fader en cero, la reverb se desconecta y no gasta
   const g = rev.mute ? 0 : toGain(rev.pos), now = performance.now();
+  if (native) { if (lastRev !== g) host.reverb((lastRev = g) * 1.6); return; }
   if (revOut.last !== g) { revOut.last = g; revOut.gain.setTargetAtTime(g * 1.6, ctx.currentTime, .02); }
   if (g) { revT = now; if (!revOn) { bus.connect(conv); revOn = true; } } else if (revOn && now - revT > 300) { bus.disconnect(); revOn = false; }
 }
@@ -158,6 +164,12 @@ function gap(span) {
 async function ensure(id, keep, optional) {
   const have = pool.get(id);
   if (have) { have.t = performance.now(); return true; }
+  if (native) {
+    const presets = loadSound(id);
+    if (!presets.length) throw new Error('No se pudo leer el sonido.');
+    pool.set(id, { presets, size: files.get(id)?.file.size || 0, t: performance.now() });
+    return true;
+  }
   const blob = await soundBlob(id);
   if (!blob) throw new Error('El sonido ya no está en el dispositivo.');
   const span = await bankSpan(blob);
@@ -186,6 +198,7 @@ const find = l => { const p = pool.get(l.snd)?.presets; return p ? p.find(x => x
 function choose(l) {
   const p = l.inst = find(l);
   if (!p) return;
+  if (native) return void host.program(ch(l), l.snd, p.bank, p.prog);
   synth.controllerChange(ch(l), 0, p.bank);
   synth.controllerChange(ch(l), 32, p.lsb);
   synth.programChange(ch(l), p.prog);
@@ -216,13 +229,58 @@ function ramps() {               // suaviza los movimientos y duerme al llegar a
     if (t === 0 && l.g === 0 && l.awake) { l.awake = false; cutOff(l); }
   }
   if (synth) for (const [g, t] of tails) if (performance.now() - t > 600 && GROUPS[g].every(c => !synth.midiChannels[c].voiceCount)) tails.delete(g);
-  if (revOut && !busy) rampRev();
+  if ((revOut || (native && synth)) && !busy) rampRev();
   const o = master.mute ? 0 : .55;
+  if (native && synth && lastOut !== o) host.out(lastOut = o);
+  routeSync();
   if (out1 && out1.last !== o) { out1.last = o; out1.gain.setTargetAtTime(o, ctx.currentTime, .015); }
 }
 
 let ctxRate = 0;
+/* En la app las notas van directo del teclado al motor: hay que decirle qué canales suenan */
+let routed = '';
+function routeSync() {
+  if (!native || !synth) return;
+  let live = 0, tail = 0;
+  for (const l of layers) if (l.awake) live |= 1 << ch(l);
+  for (const g of tails.keys()) for (const c of GROUPS[g]) tail |= 1 << c;
+  const k = live + '/' + tail;
+  if (k !== routed) { routed = k; host.route(live, tail); }
+}
+const breathe = () => new Promise(r => setTimeout(r));   // deja que la pantalla se actualice
+async function bootNative() {
+  if (busy) return;
+  busy = true; $('on').disabled = true; $('smsg').textContent = 'Cargando sonidos…'; await breathe();
+  try {
+    const s = refresh();
+    if (!s.burst) throw new Error('Android no entregó una salida de audio. Cierra otras apps de sonido y vuelve a intentar.');
+    synth = new NativeSynth();
+    ctx = { state: 'running', sampleRate: s.rate, resume() {} };
+    ctxRate = s.rate; BLOCK = s.burst; MAXBUF = Math.max(s.burst * 4, Math.min(s.cap, 4096));
+    host.buffer(bsize || 0); setRoom(room);
+    layers.forEach(l => { l.an = nativeMeter(() => ch(l)); }); rev.an = nativeMeter(16); master.an = nativeMeter(17);
+    await ensure('inc'); await loadLibrary();
+    // Deja en memoria los instrumentos de los presets, partiendo por el actual y los pads
+    const order = [...new Set([cur(), ...S.quick.map(byId).filter(Boolean), ...S.scenes])];
+    const list = order.flatMap(sc => sc.ch.filter(c => c.snd)), sizes = new Map(), limit = (navigator.deviceMemory || 4) * 150 * 1048576;
+    let k = 0;
+    for (const c of list) {
+      $('smsg').textContent = `Cargando sonidos ${++k} de ${list.length}…`; await breathe();
+      try {
+        await ensure(c.snd);
+        const p = pool.get(c.snd); sizes.set(c.snd, p.size);
+        const q = p.presets.find(x => x.name === c.want) || p.presets[0];
+        if ([...sizes.values()].reduce((a, b) => a + b, 0) < limit) host.pin(c.snd, q.bank, q.prog);
+      } catch { /* se avisa al usar ese preset */ }
+    }
+    for (const l of layers) { repair(l); choose(l); l.awake = false; setGain(l, 0); }
+    names(); $('start').hidden = true; busy = false; zero();
+    await connect();
+  } catch (e) { synth = null; $('smsg').textContent = 'No se pudo encender: ' + e.message; }
+  busy = false; $('on').disabled = false; modeButtons();
+}
 async function boot() {
+  if (native) return bootNative();
   if (busy) return;
   busy = true; applied = bsize; stress++; $('on').disabled = true; $('smsg').textContent = 'Cargando sonidos…';
   modeButtons();
@@ -309,6 +367,7 @@ async function change(sc) {
       setGain(l, target(l)); l.awake = l.g > 0; l.lv = 0;
     }
   }
+  routeSync();
   names(); save();
 }
 const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId) || cur()); go(S.scenes[(i + d + n) % n].id); };
@@ -318,7 +377,7 @@ const dirty = () => [...strips].some(l => { const c = l.fx ? cur().rev : l.maste
 function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; cur().vol = { pos: master.pos, mute: master.mute }; save(); head(); say('Niveles guardados en ' + num(cur()) + '.'); }
 
 /* ---------- Notas ---------- */
-function send(st, a, b) {
+function send(st, a, b, played) {            // played: el motor nativo ya la tocó
   const on = st === 0x90 && b, off = st === 0x80 || (st === 0x90 && !b);
   if (on) { held.set(a, b); sus.delete(a); }
   if (off) { if (pedal >= 64 && held.has(a)) sus.set(a, held.get(a)); held.delete(a); }
@@ -327,6 +386,11 @@ function send(st, a, b) {
   if (st === 0xB0 && (a === 1 || a === 11)) ctl[a] = b;
   if (st === 0xE0) bend = a | b << 7;
   if (!synth) return;
+  if (native) {
+    if (!played) host.midi(st, a, b);
+    if (on) $('note').textContent = NAMES[a % 12] + (Math.floor(a / 12) - 1);
+    return;
+  }
   for (const l of layers) {
     if (!l.awake) continue;
     if (on) synth.noteOn(ch(l), a, b);
@@ -343,6 +407,11 @@ function panic() { stress++; held.clear(); sus.clear(); pedal = 0; if (synth) { 
 
 /* ---------- MIDI ---------- */
 async function connect() {
+  if (native) {
+    const read = () => { midi = { inputs: new Map(JSON.parse(host.devices()).map(d => [d.id, { ...d, state: 'connected' }])) }; scan(); };
+    globalThis.__nd = (what, data) => { if (what === 'dev') read(); else for (const m of data.split(';')) if (m) { const [s, a, b] = m.split(','); send(+s, +a, +b, true); } };
+    return read();
+  }
   if (!navigator.requestMIDIAccess) return say('Este navegador no soporta MIDI. Usa Chrome en Android.', true);
   if (!midi) {
     try { midi = await navigator.requestMIDIAccess({ sysex: false }); }
@@ -385,7 +454,7 @@ $('alert').onclick = () => { lost.clear(); quiet1(); if (ctx?.state !== 'running
 /* Revisión propia cada 3 segundos, por si el navegador no informa el cambio */
 let checking = false;
 setInterval(async () => {
-  if (!midi || checking || document.hidden) return;
+  if (native || !midi || checking || document.hidden) return;
   checking = true;
   try {
     const fresh = await navigator.requestMIDIAccess({ sysex: false }), ids = a => plugged(a).map(p => p.id ?? p.name).sort().join();
@@ -712,7 +781,7 @@ function library() {
       if (busy || going) return;
       S.scenes.forEach(sc => sc.ch.forEach(c => { if (c.snd === id) Object.assign(c, none()); }));
       layers.forEach(l => { if (l.snd === id) { if (synth) cutOff(l); Object.assign(l, none()); l.inst = null; } });
-      files.delete(id); if (pool.delete(id)) await synth.soundBankManager.deleteSoundBank(id).catch(() => {});
+      files.delete(id); if (native) { host.unload(id); host.fileDelete(id); pool.delete(id); } else if (pool.delete(id)) await synth.soundBankManager.deleteSoundBank(id).catch(() => {});
       if (synth) layers.forEach(choose);
       await idb('files', 'readwrite', s => s.delete(id)).catch(() => {});
       names(); save(); library();
@@ -724,8 +793,8 @@ function library() {
 
 /* ---------- Ajustes y medición ---------- */
 const median = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : null;
-const outMs = () => ctx ? ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000 : null;
-function cuts() { const s = ctx?.playbackStats; return s && typeof s.underrunEvents === 'number' ? s.underrunEvents : null; }
+const outMs = () => native ? status().lat : ctx ? ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000 : null;
+function cuts() { if (native) { const c = status().cuts; return c < 0 ? null : c; } const s = ctx?.playbackStats; return s && typeof s.underrunEvents === 'number' ? s.underrunEvents : null; }
 // Cargar sonidos puede provocar cortes propios: el contador parte después
 const zero = () => setTimeout(() => { cut0 = cuts() || 0; }, 700);
 setInterval(() => {
@@ -737,9 +806,10 @@ setInterval(() => {
   $('cut').textContent = c == null ? 'De oído' : Math.max(0, c - cut0);
 }, 250);
 /* Control de buffer, como en un driver ASIO: menos muestras responde antes, más muestras evita crujidos */
-const realBuf = () => ctx ? Math.round((ctx.baseLatency || 0) * ctx.sampleRate) : 0;
+const realBuf = () => native ? status().buf : ctx ? Math.round((ctx.baseLatency || 0) * ctx.sampleRate) : 0;
 const msOf = n => (n / (ctxRate || 48000) * 1000).toFixed(1).replace('.', ',') + ' ms';
 function modeButtons() {
+  $('buf').min = $('buf').step = BLOCK; $('buf').max = MAXBUF;
   const real = realBuf(), n = bsize ?? Math.min(MAXBUF, Math.max(BLOCK, Math.round((real || 512) / BLOCK) * BLOCK));
   $('buf').value = n;
   $('bufv').textContent = bsize ? `${n} muestras · ${msOf(n)}` : 'Automático';
@@ -748,10 +818,11 @@ function modeButtons() {
 }
 let bufT = 0;
 function setBuf(n, wait) {
-  bsize = n && Math.min(MAXBUF, Math.max(BLOCK, n)); save(); modeButtons();
+  bsize = n && Math.min(MAXBUF, Math.max(BLOCK, n)); save();
+  if (native) { host.buffer(bsize || 0); refresh(); applied = bsize; return modeButtons(); }   // sin reiniciar
+  modeButtons();
   clearTimeout(bufT); bufT = setTimeout(() => { if (ctx && bsize !== applied) boot(); }, wait);
 }
-$('buf').min = $('buf').step = BLOCK; $('buf').max = MAXBUF;
 $('buf').oninput = e => setBuf(+e.target.value, 600);
 $('bdn').onclick = () => setBuf(+$('buf').value - BLOCK, 600);
 $('bup').onclick = () => setBuf(+$('buf').value + BLOCK, 600);
@@ -795,11 +866,11 @@ function report() {
   $('out').hidden = false;
   return $('out').value = ['NODAW KEYS: PRUEBA DE LATENCIA', 'Buffer: ' + (bsize ? bsize + ' muestras' : 'automático') + `, real ${realBuf()}`, 'Salida estimada: ' + (o ? o.toFixed(1) + ' ms' : 'sin dato'),
     'Espera MIDI: ' + (w == null ? 'sin dato' : w.toFixed(1) + ' ms'), 'Audio: ' + (ctx ? ctx.sampleRate + ' Hz' : 'apagado'),
-    'Exigencia: ' + last, 'Teclado: ' + $('dev').textContent, 'Navegador: ' + navigator.userAgent].join('\n');
+    'Exigencia: ' + last, 'Teclado: ' + $('dev').textContent, ...(native ? [`APK ${host.version()}: ráfaga ${status().burst}, ${status().exclusive ? 'exclusivo' : 'compartido'}, ${status().aaudio ? 'AAudio' : 'OpenSL'}, CPU ${status().load} %`] : []), 'Navegador: ' + navigator.userAgent].join('\n');
 }
 $('copy').onclick = async () => { const t = report(); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copiado'; setTimeout(() => { $('copy').textContent = 'Copiar resultado'; }, 1500); } catch { $('out').select(); } };
 // Pantalla completa y horizontal, aunque el giro automático esté apagado (Chrome en Android)
-const wide = async () => { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } catch { /* opcional */ } };
+const wide = async () => { if (native) return; try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } catch { /* opcional */ } };
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
 $('bset').onclick = () => { library(); modeButtons(); $('dset').showModal(); };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
@@ -838,7 +909,12 @@ $('dn').onclick = () => { oct = Math.max(24, oct - 12); };
 $('up').onclick = () => { oct = Math.min(84, oct + 12); };
 drawKeys();
 
-const awake = async () => { try { await navigator.wakeLock?.request('screen'); } catch { /* opcional */ } };
+const awake = async () => { if (native) return; try { await navigator.wakeLock?.request('screen'); } catch { /* opcional */ } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) panic(); else if (ctx) { ctx.resume(); awake(); } });
 document.addEventListener('contextmenu', e => e.preventDefault());
+if (native) {
+  $('full').hidden = true; $('bufhelp').textContent = 'A la izquierda responde antes. Si escuchas crujidos, súbelo de a un punto hasta que desaparezcan.';
+  $('ver').textContent = `Versión ${host.version()} para Android. Motor: `; $('eng').textContent = 'FluidSynth y Oboe'; $('eng').href = 'https://github.com/fortegaseguel/NoDAW-Keys';
+  globalThis.__back = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); d?.close(); return !!d; };
+}
 $('on').onclick = () => { if (matchMedia('(pointer: coarse)').matches) wide(); awake(); boot(); };

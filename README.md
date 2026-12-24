@@ -38,3 +38,9 @@ Tus sonidos se guardan solo en el dispositivo. No funciona en iPhone ni iPad.
 - `prueba.sf2`: cinco sonidos sintetizados para este proyecto (piano, cuerdas, pad, campanas y órgano).
 - `spessasynth_lib.js` y `spessasynth_processor.min.js`: motor [spessasynth_lib](https://github.com/spessasus/spessasynth_lib), licencia Apache 2.0 (`LICENSE-spessasynth.txt`).
 - `barlow-condensed-*.woff2`: tipografía Barlow Condensed (`LICENSE-barlow.txt`).
+
+## App para Android
+
+Hay una APK de prueba, con menos latencia, en [Releases](https://github.com/fortegaseguel/NoDAW-Keys/releases). El código está en `android/` y usa los mismos archivos de la interfaz.
+
+Para compilarla: `ANDROID_NDK=/ruta/al/ndk android/motores.sh` y luego `gradle -p android assembleRelease`. GitHub lo hace solo con cada cambio.

@@ -1,0 +1,81 @@
+name: APK
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '*.js', '*.html', '*.css', '*.sf2', '.github/workflows/apk.yml']
+  workflow_dispatch:
+concurrency: { group: apk, cancel-in-progress: true }
+permissions: { contents: read }
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    outputs: { version: '${{ steps.v.outputs.version }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - id: v
+        run: echo "version=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" android/app/build.gradle)" >> "$GITHUB_OUTPUT"
+      - name: NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.0.12077973' 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          sudo apt-get install -y -q ninja-build > /dev/null
+      - uses: actions/cache@v4
+        id: motores
+        with:
+          path: |
+            android/motores/oboe
+            android/motores/include
+            android/app/src/main/jniLibs
+          key: motores-${{ hashFiles('android/motores.sh') }}
+      - name: Motores de sonido
+        if: steps.motores.outputs.cache-hit != 'true'
+        run: ANDROID_NDK="$ANDROID_HOME/ndk/27.0.12077973" android/motores.sh
+      - name: APK
+        run: |
+          cd android && gradle --no-daemon assembleRelease
+          mkdir -p ../salida && cp app/build/outputs/apk/release/app-release.apk "../salida/NoDAW-Keys-${{ steps.v.outputs.version }}.apk"
+          cd ../salida && "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs *.apk
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 *.apk && echo "alineada a 16 KB"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging *.apk | head -5; unzip -l *.apk; sha256sum *.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: salida/*.apk, if-no-files-found: error }
+
+  probar:
+    needs: compilar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: salida }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash android/prueba.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: prueba, path: prueba/, if-no-files-found: ignore }
+
+  publicar:
+    needs: [compilar, probar]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: salida }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.compilar.outputs.version }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then gh release upload "$TAG" salida/*.apk --clobber
+          else gh release create "$TAG" salida/*.apk --target "$GITHUB_SHA" --title "NoDAW Keys ${TAG#v} (prueba)" --notes-file android/NOTAS.md --prerelease; fi
