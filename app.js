@@ -468,6 +468,7 @@ function send(st, a, b, played) {            // played: el motor nativo ya la to
   if (st === 0xB0 && (a === 120 || a === 123)) { held.clear(); sus.clear(); }
   if (st === 0xB0 && (a === 1 || a === 11)) ctl[a] = b;
   if (st === 0xE0) bend = a | b << 7;
+  if (st < 0xA0 || st === 0xB0) dots();
   if (!synth) return;
   if (native) {
     if (!played) host.midi(st, a, b);
@@ -486,7 +487,7 @@ function send(st, a, b, played) {            // played: el motor nativo ya la to
   if (off || (st === 0xB0 && [64, 120, 123].includes(a))) for (const g of tails.keys()) for (const c of GROUPS[g]) { if (off) synth.noteOff(c, a); else synth.controllerChange(c, a, b); }
   if (on) $('note').textContent = NAMES[a % 12] + (Math.floor(a / 12) - 1);
 }
-function panic() { stress++; held.clear(); sus.clear(); pedal = 0; if (synth) { GROUPS.flat().forEach(cutCh); synth.stopAll(true); } }
+function panic() { stress++; held.clear(); sus.clear(); pedal = 0; dots(); if (synth) { GROUPS.flat().forEach(cutCh); synth.stopAll(true); } }
 
 /* ---------- MIDI ---------- */
 async function connect() {
@@ -1015,7 +1016,15 @@ function drawKeys() {
     const n = Math.floor(i / 7) * 12 + W[i % 7], k = document.createElement('div'); k.dataset.n = n; ks.push(k);
     if (![2, 6].includes(i % 7) && i < w - 1) { const b = document.createElement('div'); b.className = 'b'; b.dataset.n = n + 1; b.style.cssText = `width:${62 / w}%;left:${(i + 1 - .31) * 100 / w}%`; ks.push(b); }
   }
-  $('keys').replaceChildren(...ks);
+  $('keys').replaceChildren(...ks); dots();
+}
+/* Punto rojo sobre cada nota que suena; más tenue si la sostiene solo el pedal */
+function dots() {
+  if ($('kb').hidden) return;
+  let lo = false, hi = false; const end = Math.max(...[...$('keys').children].map(k => oct + +k.dataset.n));
+  for (const n of held.keys()) { if (n < oct) lo = true; else if (n > end) hi = true; }
+  for (const k of $('keys').children) { const n = oct + +k.dataset.n; k.classList.toggle('on', held.has(n)); k.classList.toggle('ped', !held.has(n) && sus.has(n)); }
+  $('dn').classList.toggle('on', lo); $('up').classList.toggle('on', hi);   // hay notas fuera de la vista
 }
 const move = e => {
   const was = ptr.get(e.pointerId);
@@ -1035,16 +1044,16 @@ for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => {
 });
 let kw = innerWidth > 640;
 addEventListener('resize', () => { if (kw !== innerWidth > 640) { kw = !kw; drawKeys(); } });
-$('bkeys').onclick = () => { const s = $('kb').hidden; $('kb').hidden = !s; document.body.classList.toggle('k', s); $('bkeys').setAttribute('aria-pressed', s); };
-$('dn').onclick = () => { oct = Math.max(24, oct - 12); };
-$('up').onclick = () => { oct = Math.min(84, oct + 12); };
+$('bkeys').onclick = () => { const s = $('kb').hidden; $('kb').hidden = !s; document.body.classList.toggle('k', s); $('bkeys').setAttribute('aria-pressed', s); dots(); };
+$('dn').onclick = () => { oct = Math.max(24, oct - 12); dots(); };
+$('up').onclick = () => { oct = Math.min(84, oct + 12); dots(); };
 drawKeys();
 
 const awake = async () => { if (native) return; try { await navigator.wakeLock?.request('screen'); } catch { /* opcional */ } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) panic(); else if (ctx) { ctx.resume(); awake(); } });
 document.addEventListener('contextmenu', e => e.preventDefault());
 if (native) {
-  document.querySelector('.file span').textContent = 'Cargar desde el teléfono (SF2)';
+  document.querySelector('.file span').lastChild.data = 'Subir sonido (SF2)';
   $('full').hidden = true; $('pathbox').hidden = false; $('wait').parentNode.hidden = true; $('bufhelp').textContent = 'A la izquierda responde antes. Si escuchas crujidos, súbelo de a un punto hasta que desaparezcan.';
   $('ver').textContent = `Versión ${host.version()} para Android. Motor: `; $('eng').textContent = 'FluidSynth y Oboe'; $('eng').href = 'https://github.com/fortegaseguel/NoDAW-Keys';
   globalThis.__back = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); d?.close(); return !!d; };

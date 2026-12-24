@@ -1,4 +1,4 @@
-**Novedades de la 0.1.4:** cada preset (00 a 99) tiene cuatro variantes, A, B, C y D, que son los pads de arriba. Las flechas cambian de preset. Incluye el EQ paramétrico de tres puntos y los nombres Room, Hall y Cathedral. Tus presets anteriores se agrupan de a cuatro, partiendo por los que tenías en los pads. En Ajustes ahora puedes usar 3, 4 o 5 canales.
+**Novedades de la 0.1.5:** al abrir Teclas, un punto rojo marca cada nota que tocas en el teclado MIDI. Las que sostiene el pedal se ven más tenues, y las que quedan fuera de la vista se marcan en los botones − y +.
 
 Misma pantalla que la versión web, con el sonido y el MIDI manejados directo por Android para bajar la latencia.
 
