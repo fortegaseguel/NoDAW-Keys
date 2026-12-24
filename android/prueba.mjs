@@ -14,6 +14,12 @@ const peak = () => ev(async () => { const a = Array(18).fill(0); for (let i = 0;
 const st = () => ev(() => NoDAWHost.status());
 
 if (process.argv[2] === 'regreso') {
+  if (!(await ev(() => document.getElementById('start').hidden))) {
+    await ev(() => document.getElementById('on').click());
+    for (let i = 0; i < 40 && !(await ev(() => document.getElementById('start').hidden)); i++) await wait(500);
+    ok('reabre en el último preset', await ev(() => document.getElementById('num').textContent === '01'));
+    await wait(600);
+  }
   await ev(() => NoDAWHost.midi(0x90, 60, 100)); await wait(400);
   const p = await peak(); ok('vuelve a sonar al regresar', p[17] > .005, p[17].toFixed(4)); await ev(() => NoDAWHost.silence()); process.exit(bad ? 1 : 0);
 }
