@@ -334,6 +334,10 @@ function repair(l) {                       // sonido perdido: deja el canal vac�
 }
 
 /* ---------- Presets ---------- */
+/* Volúmenes en prueba: se conservan al ir y volver entre presets, hasta tocar Guardar o cerrar la app */
+const trial = new Map();
+const same = (a, b) => Math.abs(a.pos - b.pos) < .001 && !a.mute === !b.mute;
+function keepTrial() { const c = cur(); if (same(master, c.vol)) trial.delete(c.id); else trial.set(c.id, { pos: master.pos, mute: master.mute }); }
 let wantId = null, going = false;
 async function go(id) {
   if (!byId(id)) return;
@@ -344,7 +348,7 @@ async function go(id) {
 }
 async function change(sc) {
   if (!sc) return;
-  if (sc.id === S.cur) { layers.forEach(l => { l.pos = sc.ch[l.i].pos; l.mute = sc.ch[l.i].mute; paint(l); }); Object.assign(rev, sc.rev); Object.assign(master, sc.vol); paint(rev); paint(master); return head(); }
+  if (sc.id === S.cur) { layers.forEach(l => { l.pos = sc.ch[l.i].pos; l.mute = sc.ch[l.i].mute; paint(l); }); Object.assign(rev, sc.rev); Object.assign(master, sc.vol); trial.delete(sc.id); paint(rev); paint(master); return head(); }
   if (synth) {
     const keep = new Set([...needs(sc), ...layers.map(l => l.snd)]), miss = [...needs(sc)].filter(x => !pool.has(x));
     if (miss.length) say(`Cargando ${sc.name}…`);
@@ -357,7 +361,8 @@ async function change(sc) {
     grp = (grp + 1) % GROUPS.length;
     if (tails.delete(grp)) GROUPS[grp].forEach(cutCh);
   }
-  S.cur = sc.id; Object.assign(rev, sc.rev); Object.assign(master, sc.vol); paint(rev); paint(master);
+  keepTrial();
+  S.cur = sc.id; Object.assign(rev, sc.rev); Object.assign(master, trial.get(sc.id) || sc.vol); paint(rev); paint(master);
   layers.forEach(l => { l.solo = false; });
   for (const l of layers) {
     Object.assign(l, sc.ch[l.i]);
@@ -374,7 +379,12 @@ const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId)
 /* Los sonidos se guardan solos; los niveles y mutes, solo con Guardar */
 const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; c.pad = l.pad; save(); };
 const dirty = () => [...strips].some(l => { const c = l.fx ? cur().rev : l.master ? cur().vol : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
-function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; cur().vol = { pos: master.pos, mute: master.mute }; save(); head(); say('Niveles guardados en ' + num(cur()) + '.'); }
+function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; cur().vol = { pos: master.pos, mute: master.mute };
+  trial.delete(cur().id); const n = trial.size;
+  for (const [id, v] of trial) { const x = byId(id); if (x) x.vol = v; }
+  trial.clear(); save(); head();
+  say(n ? `Guardado ${num(cur())} y el volumen de ${n} preset${n > 1 ? 's' : ''} más.` : `Niveles guardados en ${num(cur())}.`);
+}
 
 /* ---------- Notas ---------- */
 function send(st, a, b, played) {            // played: el motor nativo ya la tocó
@@ -423,7 +433,7 @@ async function connect() {
 /* Conexión del teclado: avisa si se pierde y se recupera sola al volver */
 const known = new Map();                   // id -> nombre de lo que está conectado
 const lost = new Set(); let alertT = 0;
-const title = names => { const n = [...new Set(names)]; return n[0] + (n.length > 1 ? ` y ${n.length - 1} más` : ''); };
+const title = names => { const all = [...new Set(names)], own = all.filter(x => !/midi through/i.test(x)), n = own.length ? own : all; return n[0] + (n.length > 1 ? ` y ${n.length - 1} más` : ''); };
 const plugged = access => [...access.inputs.values()].filter(p => p.state === 'connected');
 function scan() {
   const ins = plugged(midi), now = new Set(ins.map(p => p.id ?? p.name));
@@ -624,9 +634,12 @@ let drawn = '';
 function head() {
   const c = cur();
   $('num').textContent = num(c); $('cname').textContent = c.name; $('num').style.color = hue(c);
-  $('store').disabled = !dirty();
+  const wait = S.quick.map(id => !!id && (id === c.id ? !same(master, c.vol) : trial.has(id)));
+  const count = [...trial.keys()].filter(id => id !== c.id && byId(id)).length + (dirty() ? 1 : 0);
+  $('store').disabled = !count; $('store').textContent = count > 1 ? `Guardar ${count}` : 'Guardar';
   const key = JSON.stringify([S.cur, S.quick.map(id => { const q = byId(id); return q && [q.slot, q.name, q.hue]; })]);
   if (key !== drawn && !lifted) { drawn = key; drawQuick(); }
+  for (const box of [$('quick'), $('dq')]) [...box.children].forEach((b, k) => b.classList.toggle('pend', wait[k]));
 }
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1); $('store').onclick = store;
 
@@ -913,6 +926,7 @@ const awake = async () => { if (native) return; try { await navigator.wakeLock?.
 document.addEventListener('visibilitychange', () => { if (document.hidden) panic(); else if (ctx) { ctx.resume(); awake(); } });
 document.addEventListener('contextmenu', e => e.preventDefault());
 if (native) {
+  document.querySelector('.file span').textContent = 'Cargar desde el teléfono (SF2)';
   $('full').hidden = true; $('bufhelp').textContent = 'A la izquierda responde antes. Si escuchas crujidos, súbelo de a un punto hasta que desaparezcan.';
   $('ver').textContent = `Versión ${host.version()} para Android. Motor: `; $('eng').textContent = 'FluidSynth y Oboe'; $('eng').href = 'https://github.com/fortegaseguel/NoDAW-Keys';
   globalThis.__back = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); d?.close(); return !!d; };

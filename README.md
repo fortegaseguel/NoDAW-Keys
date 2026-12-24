@@ -22,7 +22,7 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 - Las notas sostenidas al cambiar terminan con el sonido anterior.
 - **Parar notas** apaga de golpe todas las notas, por si una queda pegada.
 
-El fader **Volumen** es el de cada preset: sirve para emparejar de oído los presets entre sí. El volumen general se ajusta en el dispositivo o en la mesa.
+El fader **Volumen** es el de cada preset: sirve para emparejar de oído los presets entre sí. Mientras comparas, los volúmenes que muevas se conservan al ir y volver entre presets (el pad muestra un punto blanco); **Guardar** los guarda todos juntos. Al cerrar la app sin guardar, se descartan. El volumen general se ajusta en el dispositivo o en la mesa.
 
 La reverb tiene su propio fader junto al volumen. Toca su nombre para elegir sala, salón o catedral.
 

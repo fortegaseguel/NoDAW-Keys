@@ -37,6 +37,7 @@ public final class Principal extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        if ("ranchu".equals(android.os.Build.HARDWARE)) WebView.setWebContentsDebuggingEnabled(true);   // solo en el emulador de pruebas
         web = new WebView(this);
         web.setBackgroundColor(0xFF17111B);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
