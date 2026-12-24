@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=6">
+<link rel="stylesheet" href="estilo.css?v=7">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
   <div id="left"><button id="bcur" title="Abrir presets"><b id="num">00</b><span id="cname"></span><small id="dev" class="off">Sin teclado</small></button>
@@ -58,18 +58,17 @@
 </dialog>
 
 <dialog id="dpre" aria-labelledby="pret">
-  <div id="ptop"><h2 id="pret">Presets</h2><div id="dq" role="group" aria-label="Pads de acceso rápido"></div><button class="pri" data-close>Listo</button></div>
+  <div id="ptop"><div><h2 id="pret">Presets</h2><p id="phint"></p></div><div id="dq" role="group" aria-label="Pads de acceso rápido"></div><button class="pri" data-close>Listo</button></div>
   <div id="slots"></div>
   <div id="pside">
     <h3 id="pt"></h3>
     <div id="pused">
       <input id="pname" maxlength="30" autocomplete="off" aria-label="Nombre">
       <div id="hues" role="group" aria-label="Color"></div>
-      <p>Pad de acceso rápido</p><div id="pq" role="group" aria-label="Pad"></div>
       <button id="pdel"></button>
     </div>
     <div id="pfree" hidden><button id="pcopy" class="pri"></button><button id="pnew">Crear uno nuevo</button></div>
-    <p class="dim">Mantén apretado un preset y arrástralo a otro número, o a un pad de arriba.</p>
+    <p class="dim">Para moverlo, mantén apretado un preset y arrástralo a otro número. También puedes soltarlo sobre un pad.</p>
   </div>
 </dialog>
 
@@ -91,4 +90,4 @@
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. Motor: <a href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=6"></script></body></html>
+<script type="module" src="app.js?v=7"></script></body></html>

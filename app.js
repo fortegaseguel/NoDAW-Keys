@@ -479,7 +479,10 @@ function drawQuick() {
     el('b', '', b).textContent = q ? num(q) : '+'; el('span', '', b).textContent = q ? q.name : 'Libre';
     b.style.setProperty('--c', q ? hue(q) : '#5b4a62'); b.setAttribute('aria-pressed', q === cur());
     b.setAttribute('aria-label', `Pad ${k + 1}: ` + (q ? `${num(q)} ${q.name}` : 'libre'));
-    b.onclick = async () => { if (q) { await go(q.id); if ($('dpre').open) { pick = cur().slot; list(); } } else if (box === $('quick')) openAsg(k); };
+    b.onclick = () => {
+      if (box === $('dq')) { const x = at(pick); if (x) assign(k, S.quick[k] === x.id ? null : x.id); return; }   // en la ventana, tocar asigna
+      if (q) go(q.id); else openAsg(k);
+    };
     if (q) draggable(b, '.q', o => { if (o) assign(+o.dataset.q, q.id); else if (box === $('dq')) { S.quick[k] = null; save(); head(); list(); } }, box === $('quick') ? () => openAsg(k) : null);
     return b;
   }));
@@ -538,11 +541,12 @@ function list() {
   }));
   $('slots').scrollTop = top;
   $('pt').textContent = sc ? `Preset ${two(pick)}` : `${two(pick)} está vacío`;
+  $('phint').textContent = sc ? `Toca un pad para ponerle ${two(pick)} ${sc.name}` : 'Elige un preset para asignarlo a un pad';
+  $('dq').classList.toggle('wait', !sc);
   $('pused').hidden = !sc; $('pfree').hidden = !!sc;
   if (!sc) { $('pcopy').textContent = `Guardar aquí "${cur().name}"`; return; }
   if (document.activeElement !== $('pname')) $('pname').value = sc.name;
   $('hues').replaceChildren(...HUES.map(([t, c], k) => { const b = el('button'); b.style.setProperty('--c', c); b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', sc.hue === k); b.onclick = () => { sc.hue = k; save(); head(); list(); }; return b; }));
-  $('pq').replaceChildren(...[0, 1, 2, 3].map(k => { const b = el('button'), on = S.quick[k] === sc.id; b.textContent = k + 1; b.setAttribute('aria-label', 'Pad ' + (k + 1)); b.setAttribute('aria-pressed', on); b.onclick = () => assign(k, on ? null : sc.id); return b; }));
   $('pdel').disabled = S.scenes.length < 2;
 }
 async function create(name, chs, rv, h) {
