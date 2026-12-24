@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=5">
+<link rel="stylesheet" href="estilo.css?v=6">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
   <div id="left"><button id="bcur" title="Abrir presets"><b id="num">00</b><span id="cname"></span><small id="dev" class="off">Sin teclado</small></button>
@@ -13,7 +13,7 @@
   <nav>
     <button id="bkeys" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM9 5v14M15 5v14M7.5 5v7h3V5M13.5 5v7h3V5"/></svg>Teclas</button>
     <button id="bset"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>Ajustes</button>
-    <button id="panic" title="Corta todas las notas que estén sonando"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h4l5 4.5V5L8 9.500zM17 9.500l5 5M22 9.500l-5 5"/></svg>Cortar</button>
+    <button id="panic" title="Apaga todas las notas que estén sonando"><svg viewBox="0 0 24 24"><rect x="5.500" y="5.500" width="13" height="13" rx="2"/></svg>Parar notas</button>
   </nav>
 </header>
 <div id="deck">
@@ -85,10 +85,10 @@
   <div class="row" id="modes"></div>
   <p class="dim">Mínima responde antes. Si escuchas chasquidos, sube un nivel.</p>
   <dl><div><dt>Teclado</dt><dd id="dev2">Sin teclado</dd></div><div><dt>Retardo estimado</dt><dd id="lat">–</dd></div><div><dt>Espera MIDI</dt><dd id="wait">–</dd></div><div><dt>Voces sonando</dt><dd id="voc">0</dd></div><div><dt>Cortes de audio</dt><dd id="cut">–</dd></div><div><dt>Última nota</dt><dd id="note">–</dd></div></dl>
-  <p class="dim"><b>Cortar</b> apaga de golpe todas las notas. Sirve si una queda pegada, por ejemplo al soltarse el cable.</p>
+  <p class="dim"><b>Parar notas</b> apaga de golpe todas las notas. Sirve si una queda pegada, por ejemplo al soltarse el cable.</p>
   <div class="row"><button id="full">Pantalla completa</button><button id="load">Exigir 10 s</button><button id="copy">Copiar resultado</button></div>
   <textarea id="out" readonly rows="6" hidden aria-label="Resultado de la prueba"></textarea>
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. Motor: <a href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=5"></script></body></html>
+<script type="module" src="app.js?v=6"></script></body></html>

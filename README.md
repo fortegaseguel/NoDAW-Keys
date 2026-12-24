@@ -19,7 +19,7 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 - Arrastra el nombre de un canal sobre otro para intercambiarlos.
 - Los sonidos de cada canal se guardan solos. Los niveles, los mutes y la reverb se guardan con **Guardar**. **Solo** es momentáneo.
 - Las notas sostenidas al cambiar terminan con el sonido anterior.
-- **Cortar** apaga de golpe todas las notas, por si una queda pegada.
+- **Parar notas** apaga de golpe todas las notas, por si una queda pegada.
 
 La reverb tiene su propio fader junto al master. Toca su nombre para elegir sala, salón o catedral.
 
