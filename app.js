@@ -39,7 +39,7 @@ const idb = async (m, fn) => { const d = await db; if (!d) return null; return n
 /* ---------- Motor ---------- */
 async function bytes(l) {
   if (l.file) return l.file.arrayBuffer();
-  builtin ??= await (await fetch('prueba.sf2')).arrayBuffer();
+  builtin ??= await (await fetch('prueba.sf2?v=2')).arrayBuffer();
   return builtin.slice(0);
 }
 async function loadLayer(l) {
