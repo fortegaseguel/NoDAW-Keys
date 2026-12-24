@@ -1,21 +1,23 @@
-# NoDAW Keys · prueba de latencia
+# NoDAW Keys
 
-Convierte un controlador MIDI vacío en un teclado completo, desde el celular y sin DAW. Esta es la etapa 1: medir la latencia.
+Convierte un controlador MIDI vacío en un teclado completo, desde el celular y sin DAW.
 
 **Abrir en Chrome para Android:** https://fortegaseguel.github.io/NoDAW-Keys/
 
-## Cómo probar
+## Cómo se usa
 
-1. Conecta el teclado MIDI por USB (adaptador OTG) y la salida de 3,5 mm.
-2. Toca **Encender sonido y MIDI** y acepta el permiso.
-3. Toca. Prueba **Mínima**, **Normal** y **Estable**.
-4. Enciende capas de a una y usa **Exigir 10 s**.
-5. Toca **Copiar resultado**.
+1. Conecta el controlador por USB (adaptador OTG) y la salida de 3,5 mm.
+2. Toca **Encender** y acepta el permiso MIDI.
+3. Sube los faders para mezclar capas. Un fader en cero duerme su canal y no gasta procesador.
+4. Toca el nombre de un canal para cambiar el instrumento o cargar tu propio SF2 o SF3.
 
-Los archivos SF2 se leen en el dispositivo y no se suben. No funciona en iPhone ni iPad.
+Doble toque en un fader lo deja en 0 dB. En **Ajustes** están la cantidad de canales, la velocidad del audio y la prueba de exigencia.
+
+Tus sonidos se guardan solo en el dispositivo. No funciona en iPhone ni iPad.
 
 ## Archivos
 
-- `index.html` y `app.js`: la aplicación.
-- `prueba.sf2`: dos sonidos sintetizados para este proyecto.
+- `index.html`, `estilo.css` y `app.js`: la aplicación.
+- `prueba.sf2`: cinco sonidos sintetizados para este proyecto (piano, cuerdas, pad, campanas y órgano).
 - `spessasynth_lib.js` y `spessasynth_processor.min.js`: motor [spessasynth_lib](https://github.com/spessasus/spessasynth_lib), licencia Apache 2.0 (`LICENSE-spessasynth.txt`).
+- `barlow-condensed-*.woff2`: tipografía Barlow Condensed (`LICENSE-barlow.txt`).
