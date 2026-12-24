@@ -1,0 +1,11 @@
+{
+  "name": "NoDAW Keys",
+  "short_name": "NoDAW Keys",
+  "lang": "es",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#17111b",
+  "theme_color": "#17111b",
+  "icons": [{ "src": "icono.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

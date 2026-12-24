@@ -327,9 +327,9 @@ function report() {
     'Exigencia: ' + last, 'Teclado: ' + $('dev').textContent, 'Navegador: ' + navigator.userAgent].join('\n');
 }
 $('copy').onclick = async () => { const t = report(); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copiado'; setTimeout(() => { $('copy').textContent = 'Copiar resultado'; }, 1500); } catch { $('out').select(); } };
-$('full').onclick = async () => {
-  try { if (document.fullscreenElement) await document.exitFullscreen(); else { await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } } catch { /* opcional */ }
-};
+// Pantalla completa y horizontal, aunque el giro automático esté apagado (Chrome en Android)
+const wide = async () => { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } catch { /* opcional */ } };
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
 $('bset').onclick = () => $('dset').showModal();
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
 $('panic').onclick = panic;
@@ -370,4 +370,4 @@ drawKeys();
 const awake = async () => { try { await navigator.wakeLock?.request('screen'); } catch { /* opcional */ } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) panic(); else if (ctx) { ctx.resume(); awake(); } });
 document.addEventListener('contextmenu', e => e.preventDefault());
-$('on').onclick = () => { awake(); boot(); };
+$('on').onclick = () => { if (matchMedia('(pointer: coarse)').matches) wide(); awake(); boot(); };
