@@ -375,10 +375,11 @@ for (const s of strips) {
   }
   s.cap = el('div', 'cap', fd); s.db = el('div', 'db', st);
   const ms = el('div', 'ms', st); s.mu = el('button', 'mu', ms); s.mu.textContent = 'Mute';
-  s.mu.onclick = () => { s.mute = !s.mute; paint(s); ramps(); save(); head(); };
+  // Mute y Solo se excluyen en un mismo canal: activar uno apaga el otro
+  s.mu.onclick = () => { s.mute = !s.mute; if (s.mute && s.solo) s.solo = false; strips.forEach(paint); ramps(); save(); head(); };
   if (!s.master && !s.fx) {
     s.so = el('button', 'mu so', ms); s.so.textContent = 'Solo';
-    s.so.onclick = () => { s.solo = !s.solo; layers.forEach(paint); ramps(); };
+    s.so.onclick = () => { s.solo = !s.solo; if (s.solo) s.mute = false; layers.forEach(paint); ramps(); head(); };
   }
   Object.entries({ role: 'slider', tabindex: 0, 'aria-orientation': 'vertical', 'aria-valuemin': 0, 'aria-valuemax': 100 }).forEach(a => fd.setAttribute(...a));
   // Arrastre relativo: tocar el fader nunca hace saltar el volumen
