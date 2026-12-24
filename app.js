@@ -26,7 +26,8 @@ const ZERO = .8;
 /* ---------- Estado ---------- */
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const isPad = w => w === 'Cuerdas' || w === 'Pad';
-const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false, pad: isPad(want), send: isPad(want) ? 1 : .6 });
+const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false, pad: isPad(want) });
+const none = () => ({ snd: null, want: '', pos: 0, mute: false, pad: false });   // canal vacío
 const scene = (name, ch, rev = { pos: .6, mute: false }, vol = { pos: .8, mute: false }) => ({ id: uid(), name, ch, rev: { ...rev }, vol: { ...vol } });
 const ROOMS = [['Sala', .9, .4], ['Salón', 2.2, .3], ['Catedral', 4.5, .22]];   // nombre, duración en segundos, brillo
 const factory = () => [
@@ -122,7 +123,7 @@ async function bankSpan(blob) {
 }
 
 /* ---------- Reverb ---------- */
-let bus, conv, revOut, sends = {}, revOn = false, revT = 0;
+let bus, conv, revOut, revOn = false, revT = 0;
 function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscurece, como una sala
   const n = Math.round(c.sampleRate * secs), pre = Math.round(c.sampleRate * .012), b = new AudioBuffer({ length: n + pre, numberOfChannels: 2, sampleRate: c.sampleRate });
   for (let k = 0; k < 2; k++) {
@@ -136,7 +137,6 @@ function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscu
   return b;
 }
 function setRoom(k) { room = k; if (ctx && revOut) { bus.disconnect(); conv?.disconnect(); conv = new ConvolverNode(ctx, { buffer: impulse(ctx, ROOMS[k]) }); conv.connect(revOut); revOn = false; } save(); }
-const setSend = l => { if (synth) sends[ch(l)].gain.setTargetAtTime(l.send ?? .6, ctx.currentTime, .02); };
 function rampRev() {                       // con el fader en cero, la reverb se desconecta y no gasta
   const g = rev.mute ? 0 : toGain(rev.pos), now = performance.now();
   revOut.gain.setTargetAtTime(g * 1.6, ctx.currentTime, .02);
@@ -147,7 +147,7 @@ function rampRev() {                       // con el fader en cero, la reverb se
 const pool = new Map();                    // sonidos cargados: id -> { off, span, size, presets, t }
 const budget = (navigator.deviceMemory || 4) * 60 * 1048576;
 const soundBlob = async id => id === 'inc' ? (builtin ??= await (await fetch('prueba.sf2?v=2')).blob()) : files.get(id)?.file;
-const needs = sc => new Set(sc.ch.map(c => c.snd));
+const needs = sc => new Set(sc.ch.map(c => c.snd).filter(Boolean));
 function gap(span) {
   let o = 0;
   for (const r of [...pool.values()].sort((a, b) => a.off - b.off)) { if (r.off - o >= span) return o; o = r.off + r.span; }
@@ -203,7 +203,7 @@ function wake(l) {
 }
 // Solo: si hay algún canal en solo, los demás callan. Es momentáneo, no se guarda en el preset.
 const soloing = () => layers.some(l => l.solo && l.i < nch);
-const heard = l => !l.mute && l.i < nch && (l.solo || !soloing());
+const heard = l => !!l.snd && !l.mute && l.i < nch && (l.solo || !soloing());
 // El master va dentro de cada canal: así lo que quedó sonando del preset anterior conserva su volumen
 const volume = () => master.mute ? 0 : toGain(master.pos);
 const target = l => heard(l) ? toGain(l.pos) * volume() : 0;
@@ -236,9 +236,9 @@ async function boot() {
     const soft = new WaveShaperNode(c, { curve });
     synth.connect(pre); pre.connect(half); half.connect(soft); soft.connect(c.destination);
     out1 = pre; master.an = meter(c); pre.connect(master.an);
-    bus = new GainNode(c); sends = {};
+    bus = new GainNode(c);
     revOut = new GainNode(c, { gain: 0 }); revOut.connect(pre); rev.an = meter(c); revOut.connect(rev.an);
-    for (const n of GROUPS.flat()) { sends[n] = new GainNode(c, { gain: 0 }); synth.connectChannel(sends[n], n); sends[n].connect(bus); }
+    for (const n of GROUPS.flat()) synth.connectChannel(bus, n);
     conv = null; setRoom(room);
     await ensure('inc', new Set());
     await synth.isReady;
@@ -254,7 +254,7 @@ async function boot() {
       $('smsg').textContent = `Cargando sonidos ${++k} de ${ids.length}…`;
       try { await ensure(id, must, !must.has(id)); } catch { /* se avisa al usar ese preset */ }
     }
-    for (const l of layers) { l.an = meter(c); synth.connectChannel(l.an, ch(l)); repair(l); choose(l); setSend(l); l.awake = false; setGain(l, 0); }
+    for (const l of layers) { l.an = meter(c); synth.connectChannel(l.an, ch(l)); repair(l); choose(l); l.awake = false; setGain(l, 0); }
     names(); $('start').hidden = true; zero();
     busy = false;
     await connect();
@@ -262,10 +262,10 @@ async function boot() {
   busy = false; $('on').disabled = false; modeButtons();
 }
 const meter = c => new AnalyserNode(c, { fftSize: 1024 });
-function repair(l) {                       // sonido perdido: usa uno incluido y avisa
-  if (pool.has(l.snd)) return;
-  l.snd = 'inc'; l.want = BUILTIN[l.i];
-  say(`Canal ${l.i + 1}: no se pudo cargar su sonido, uso ${l.want}.`, true);
+function repair(l) {                       // sonido perdido: deja el canal vacío y avisa
+  if (!l.snd || pool.has(l.snd)) return;
+  l.snd = null; l.want = '';
+  say(`Canal ${l.i + 1}: no se pudo cargar su sonido.`, true);
 }
 
 /* ---------- Presets ---------- */
@@ -297,7 +297,7 @@ async function change(sc) {
   for (const l of layers) {
     Object.assign(l, sc.ch[l.i]);
     if (synth) {
-      repair(l); choose(l); sync(l); setSend(l);
+      repair(l); choose(l); sync(l);
       synth.connectChannel(l.an, ch(l));
       setGain(l, target(l)); l.awake = l.g > 0; l.lv = 0;
     }
@@ -306,7 +306,7 @@ async function change(sc) {
 }
 const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId) || cur()); go(S.scenes[(i + d + n) % n].id); };
 /* Los sonidos se guardan solos; los niveles y mutes, solo con Guardar */
-const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; c.pad = l.pad; c.send = l.send; save(); };
+const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; c.pad = l.pad; save(); };
 const dirty = () => [...strips].some(l => { const c = l.fx ? cur().rev : l.master ? cur().vol : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
 function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; cur().vol = { pos: master.pos, mute: master.mute }; save(); head(); say('Niveles guardados en ' + num(cur()) + '.'); }
 
@@ -414,7 +414,7 @@ function paint(s) {
   s.fd.setAttribute('aria-valuenow', Math.round(s.pos * 100)); s.fd.setAttribute('aria-valuetext', t);
   s.fd.setAttribute('aria-label', s.master ? 'Volumen del preset' : 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
 }
-const names = () => { layers.forEach(l => { l.nm.textContent = label(l.inst?.name || l.want); paint(l); }); head(); };
+const names = () => { layers.forEach(l => { l.nm.textContent = l.snd ? label(l.inst?.name || l.want) : '+ Sonido'; paint(l); }); head(); };
 
 /* ---------- Arrastrar y soltar ---------- */
 /* Con el dedo: mantener apretado un instante levanta la pieza. Un toque normal sigue siendo un toque. */
@@ -496,7 +496,7 @@ function openAsg(k) {
   $('asgl').replaceChildren(...S.scenes.map(x => {
     const b = el('button', 'ar'); b.style.setProperty('--c', hue(x)); b.setAttribute('aria-pressed', S.quick[k] === x.id);
     el('b', '', b).textContent = num(x); el('span', '', b).textContent = x.name;
-    el('small', '', b).textContent = x.ch.slice(0, nch).filter(c => c.pos > 0 && !c.mute).map(c => label(c.want)).join(' + ') || 'Sin capas activas';
+    el('small', '', b).textContent = x.ch.slice(0, nch).filter(c => c.snd && c.pos > 0 && !c.mute).map(c => label(c.want)).join(' + ') || 'Sin capas activas';
     b.onclick = () => { assign(k, x.id); $('dasg').close(); };
     return b;
   }));
@@ -543,22 +543,29 @@ function list() {
     return b;
   }));
   $('slots').scrollTop = top;
-  $('pt').textContent = sc ? `Preset ${two(pick)}` : `${two(pick)} está vacío`;
+  $('pt').textContent = `${two(pick)} está vacío`; $('pt').hidden = !!sc;
   $('phint').textContent = sc ? `Toca un pad para ponerle ${two(pick)} ${sc.name}` : 'Elige un preset para asignarlo a un pad';
   $('dq').classList.toggle('wait', !sc);
   $('pused').hidden = !sc; $('pfree').hidden = !!sc;
-  if (!sc) { $('pcopy').textContent = `Guardar aquí "${cur().name}"`; return; }
+  if (!sc) { $('pcopy').textContent = `Copiar aquí "${cur().name}"`; return; }
   if (document.activeElement !== $('pname')) $('pname').value = sc.name;
+  $('pch').replaceChildren(...sc.ch.slice(0, nch).map((c, i) => {
+    const b = el('button', c.snd ? '' : 'free'); b.style.setProperty('--c', COLORS[i]);
+    el('b', '', b).textContent = i + 1; el('span', '', b).textContent = c.snd ? label(c.want) : 'Cargar sonido';
+    b.onclick = async () => { if (sc !== cur()) await go(sc.id); openCh(layers[i]); };
+    return b;
+  }));
   $('hues').replaceChildren(...HUES.map(([t, c], k) => { const b = el('button'); b.style.setProperty('--c', c); b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', sc.hue === k); b.onclick = () => { sc.hue = k; save(); head(); list(); }; return b; }));
   $('pdel').disabled = S.scenes.length < 2;
 }
 async function create(name, chs, rv, h, vol) {
   const x = Object.assign(scene(name, chs, rv, vol), { slot: pick, hue: h });
-  S.scenes.push(x); sort(); save(); await go(x.id); head(); list(); $('pname').select();
+  S.scenes.push(x); sort(); save(); await go(x.id); head(); list();
 }
+$('dch').addEventListener('close', () => { if ($('dpre').open) list(); });
 $('bcur').onclick = openPre; $('bpre').onclick = openPre;
 $('pname').oninput = e => { const x = at(pick); if (!x) return; x.name = e.target.value.trim() || 'Sin nombre'; save(); head(); $('slots').children[pick].querySelector('span').textContent = x.name; };
-$('pnew').onclick = () => create('Nuevo', BUILTIN.map((w, i) => chan(w, i ? 0 : ZERO)), undefined, pick % HUES.length);
+$('pnew').onclick = () => create('Preset ' + two(pick), COLORS.map(none), undefined, pick % HUES.length);
 $('pcopy').onclick = () => create(cur().name, layers.map(grab), { pos: rev.pos, mute: rev.mute }, cur().hue, { pos: master.pos, mute: master.mute });
 twice($('pdel'), 'Eliminar', async () => {
   const c = at(pick); if (!c || S.scenes.length < 2) return;
@@ -568,12 +575,12 @@ twice($('pdel'), 'Eliminar', async () => {
 });
 
 /* Arrastrar el nombre de un canal sobre otro los intercambia */
-const grab = ({ snd, want, pos, mute, pad, send }) => ({ snd, want, pos, mute, pad, send });
+const grab = ({ snd, want, pos, mute, pad }) => ({ snd, want, pos, mute, pad });
 function swapCh(i, j) {
   if (busy || going) return;
   const c = cur().ch, a = layers[i], b = layers[j], t = grab(a);
   [c[i], c[j]] = [c[j], c[i]]; [a.solo, b.solo] = [b.solo, a.solo]; Object.assign(a, grab(b)); Object.assign(b, t);
-  if (synth) for (const l of [a, b]) { cutOff(l); choose(l); sync(l); setSend(l); setGain(l, target(l)); l.awake = l.g > 0; }
+  if (synth) for (const l of [a, b]) { cutOff(l); choose(l); sync(l); setGain(l, target(l)); l.awake = l.g > 0; }
   names(); save();
 }
 layers.forEach(l => { l.el.dataset.ch = l.i; draggable(l.nm.parentNode, '.ch[data-ch]', o => { if (o && +o.dataset.ch !== l.i) swapCh(l.i, +o.dataset.ch); }); });
@@ -601,28 +608,38 @@ function openCh(l) {
 function fill() {
   const l = editing;
   $('cht').textContent = `Canal ${l.i + 1} · ${num(cur())} ${cur().name}`;
-  $('snd').replaceChildren(new Option('Sonidos incluidos', 'inc', false, l.snd === 'inc'), ...[...files].map(([id, f]) => new Option(f.name, id, false, l.snd === id)));
+  $('snd').replaceChildren(new Option('Vacío', '', false, !l.snd), new Option('Sonidos incluidos', 'inc', false, l.snd === 'inc'), ...[...files].map(([id, f]) => new Option(f.name, id, false, l.snd === id)));
+  $('chset').hidden = !l.snd;
   $('ins').replaceChildren(...(pool.get(l.snd)?.presets || []).map(p => new Option(label(p.name), p.name, false, p === l.inst)));
-  $('padm').checked = l.pad; $('send').value = Math.round((l.send ?? .6) * 100);
+  $('padm').checked = l.pad; 
 }
 $('ins').onchange = e => { const l = editing; l.want = e.target.value; cutOff(l); choose(l); if (l.awake) wake(l); names(); keepSound(l); };
 $('padm').onchange = e => { editing.pad = e.target.checked; keepSound(editing); };
-$('send').oninput = e => { editing.send = e.target.value / 100; setSend(editing); keepSound(editing); };
 function rooms() {
   $('rooms').replaceChildren(...ROOMS.map(([t], k) => { const b = el('button'); b.textContent = t; b.setAttribute('aria-pressed', k === room); b.onclick = () => { setRoom(k); rooms(); }; return b; }));
 }
 rooms();
 $('snd').onchange = e => use(editing, e.target.value);
 $('file').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = '';
-  if (!f || busy) return;
-  try { await bankSpan(f); } catch (x) { $('chm').textContent = `No se pudo leer ${f.name}. ${x.message}`; return; }
-  $('chm').textContent = `Guardando ${f.name}…`;
-  const id = await addFile(f);
-  if (await use(editing, id) && files.get(id).kept === false) $('chm').textContent += ' No cabe en el almacenamiento: habrá que cargarlo de nuevo al volver.';
+  const all = [...e.target.files], ids = [], bad = []; e.target.value = '';
+  if (!all.length || busy) return;
+  for (const f of all) {
+    $('chm').textContent = `Guardando ${f.name}…`;
+    try { await bankSpan(f); ids.push(await addFile(f)); } catch (x) { bad.push(`${f.name}: ${x.message}`); }
+  }
+  const lost = ids.some(id => files.get(id).kept === false);
+  if (ids.length) await use(editing, ids[0]); else $('chm').textContent = '';
+  if (ids.length > 1) $('chm').textContent += ids.length === 2 ? ' El otro archivo quedó en la lista.' : ` Los otros ${ids.length - 1} quedaron en la lista.`;
+  if (bad.length) $('chm').textContent += ` No se pudo leer ${bad.join(' ')}`;
+  if (lost) $('chm').textContent += ' No cabe en el almacenamiento: habrá que cargarlo de nuevo al volver.';
 };
 async function use(l, id) {
   if (busy || going) return false;
+  if (!id) {                               // vaciar el canal
+    if (synth) cutOff(l);
+    Object.assign(l, none()); l.inst = null; Object.assign(cur().ch[l.i], none());
+    $('chm').textContent = ''; fill(); names(); save(); return true;
+  }
   busy = true; $('snd').disabled = $('ins').disabled = true;
   const f = files.get(id); let ok = false;
   $('chm').textContent = f ? `Cargando ${f.name} (${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB)…` : '';
@@ -630,6 +647,7 @@ async function use(l, id) {
     await ensure(id, new Set([id, ...layers.filter(x => x !== l).map(x => x.snd)]));
     cutOff(l); l.snd = id; const ps = pool.get(id).presets;
     l.want = (ps.find(p => p.name === l.want) || (id === 'inc' && ps.find(p => p.name === BUILTIN[l.i])) || ps[0]).name;
+    if (!l.pos) l.pos = cur().ch[l.i].pos = ZERO;      // que se oiga apenas se carga
     layers.forEach(choose); keepSound(l); ok = true;
     if (f) $('chm').textContent = ps.length === 1 ? 'Listo: 1 instrumento.' : `Listo: ${ps.length} instrumentos.`;
   } catch (e) { $('chm').textContent = 'No se pudo cargar. ' + e.message; }
@@ -644,8 +662,8 @@ function library() {
     el('small', '', t).textContent = `${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB · ${n ? `en ${n} preset${n > 1 ? 's' : ''}` : 'sin uso'}`;
     twice(el('button', '', li), 'Borrar', async () => {
       if (busy || going) return;
-      S.scenes.forEach(sc => sc.ch.forEach((c, i) => { if (c.snd === id) { c.snd = 'inc'; c.want = BUILTIN[i]; } }));
-      layers.forEach(l => { if (l.snd === id) { l.snd = 'inc'; l.want = BUILTIN[l.i]; if (synth) { cutOff(l); choose(l); } } });
+      S.scenes.forEach(sc => sc.ch.forEach(c => { if (c.snd === id) Object.assign(c, none()); }));
+      layers.forEach(l => { if (l.snd === id) { if (synth) cutOff(l); Object.assign(l, none()); l.inst = null; } });
       files.delete(id); if (pool.delete(id)) await synth.soundBankManager.deleteSoundBank(id).catch(() => {});
       if (synth) layers.forEach(choose);
       await idb('files', 'readwrite', s => s.delete(id)).catch(() => {});

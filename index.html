@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=7">
+<link rel="stylesheet" href="estilo.css?v=8">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
   <div id="left"><button id="bcur" title="Abrir presets"><b id="num">00</b><span id="cname"></span><small id="dev" class="off">Sin teclado</small></button>
@@ -34,12 +34,13 @@
 
 <dialog id="dch" aria-labelledby="cht">
   <h2 id="cht"></h2>
-  <label for="snd">Archivo de sonido</label><select id="snd"></select>
-  <label for="ins">Instrumento</label><select id="ins"></select>
-  <label class="file"><input type="file" id="file"><span>Cargar un sonido tuyo (SF2 o SF3)</span></label>
-  <label class="chk"><input type="checkbox" id="padm"><span>Entrar con el acorde apretado<small>Al subir el fader desde cero. Ideal para pads y cuerdas.</small></span></label>
-  <label for="send">Envío a reverb</label><input type="range" id="send" min="0" max="100">
+  <label class="file"><input type="file" id="file" multiple><span>Cargar desde el dispositivo (SF2 o SF3)</span></label>
   <p id="chm" role="status"></p>
+  <label for="snd">O elige uno ya cargado</label><select id="snd"></select>
+  <div id="chset">
+    <label for="ins">Instrumento</label><select id="ins"></select>
+    <label class="chk"><input type="checkbox" id="padm"><span>Entrar con el acorde apretado<small>Al subir el fader desde cero. Ideal para pads y cuerdas.</small></span></label>
+  </div>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
 
@@ -53,7 +54,7 @@
 <dialog id="drev" aria-labelledby="revt">
   <h2 id="revt">Reverb</h2>
   <div class="row" id="rooms"></div>
-  <p class="dim">El tipo vale para todos los presets. El nivel del fader se guarda en cada uno. En la ventana de cada canal ajustas cuánta recibe.</p>
+  <p class="dim">El tipo vale para todos los presets. El nivel del fader se guarda en cada uno.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
 
@@ -63,11 +64,12 @@
   <div id="pside">
     <h3 id="pt"></h3>
     <div id="pused">
-      <input id="pname" maxlength="30" autocomplete="off" aria-label="Nombre">
-      <div id="hues" role="group" aria-label="Color"></div>
+      <input id="pname" maxlength="30" autocomplete="off" aria-label="Nombre" placeholder="Nombre">
+      <p>Sonidos</p><div id="pch"></div>
+      <p>Color</p><div id="hues" role="group" aria-label="Color"></div>
       <button id="pdel"></button>
     </div>
-    <div id="pfree" hidden><button id="pcopy" class="pri"></button><button id="pnew">Crear uno nuevo</button></div>
+    <div id="pfree" hidden><button id="pnew" class="pri">Nuevo preset</button><button id="pcopy"></button></div>
     <p class="dim">Para moverlo, mantén apretado un preset y arrástralo a otro número. También puedes soltarlo sobre un pad.</p>
   </div>
 </dialog>
@@ -90,4 +92,4 @@
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. Motor: <a href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=8"></script></body></html>
+<script type="module" src="app.js?v=9"></script></body></html>

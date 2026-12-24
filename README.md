@@ -14,6 +14,7 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 ## Presets y pads
 
 - Hay 100 posiciones, del 00 al 99. Las flechas de las orillas recorren las que están en uso.
+- Para crear uno: toca el número, elige una posición vacía, **Nuevo preset**, y carga un sonido en cada canal desde ese mismo panel. Puedes elegir varios archivos a la vez.
 - Los 4 pads de arriba cargan un preset completo con un toque. Mantén apretado un pad para elegir cuál carga, o arrástralo sobre otro para cambiar el orden.
 - Toca el número para abrir la lista: ahí nombras, eliges color, copias, eliminas y arrastras presets a otro número. Para asignar, elige un preset y toca el pad donde lo quieres.
 - Arrastra el nombre de un canal sobre otro para intercambiarlos.
