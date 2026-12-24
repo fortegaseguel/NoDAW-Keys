@@ -11,13 +11,15 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 3. Sube los faders para mezclar capas. Un fader en cero duerme su canal y no gasta procesador.
 4. Toca el nombre de un canal para cambiar el instrumento o cargar tu propio SF2 o SF3.
 
-## Presets
+## Presets y pads
 
-- Las flechas de las orillas pasan al preset anterior o siguiente. El número y el nombre se ven arriba a la izquierda.
-- Los botones 1 a 4 llevan directo a los presets que elijas. Mantén apretado uno para asignarle el preset en uso.
-- Toca el número para nombrar, duplicar, ordenar, eliminar o asignar presets.
-- Los sonidos de cada canal se guardan solos. Los niveles, los mutes y la reverb se guardan con **Guardar**; si cambias de preset sin guardar, vuelven a como estaban.
+- Hay 100 posiciones, del 00 al 99. Las flechas de las orillas recorren las que están en uso.
+- Los 4 pads de arriba cargan un preset completo con un toque. Mantén apretado un pad para elegir cuál carga, o arrástralo sobre otro para cambiar el orden.
+- Toca el número para abrir la lista: ahí nombras, eliges color, copias, eliminas y arrastras presets a otro número o a un pad.
+- Arrastra el nombre de un canal sobre otro para intercambiarlos.
+- Los sonidos de cada canal se guardan solos. Los niveles, los mutes y la reverb se guardan con **Guardar**. **Solo** es momentáneo.
 - Las notas sostenidas al cambiar terminan con el sonido anterior.
+- **Cortar** apaga de golpe todas las notas, por si una queda pegada.
 
 La reverb tiene su propio fader junto al master. Toca su nombre para elegir sala, salón o catedral.
 

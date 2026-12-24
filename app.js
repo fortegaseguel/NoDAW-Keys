@@ -9,6 +9,8 @@ const GROUPS = [[0, 1, 2, 3, 4], [10, 11, 12, 13, 14], [5, 6, 7, 8, 15]];
 const label = t => t === 'Organo' ? 'Órgano' : t;
 const NAMES = ['Do','Do#','Re','Re#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
 const COLORS = ['#ff6a5c', '#ffc857', '#74dcc4', '#6db8ff', '#c79bff'];
+const HUES = [['Coral', '#ff6a5c'], ['Naranjo', '#ff9f45'], ['Amarillo', '#ffd24d'], ['Verde', '#8fd14f'], ['Menta', '#4fd1b5'], ['Azul', '#5aa9ff'], ['Violeta', '#a98bff'], ['Rosado', '#ff8fc7']];
+const SLOTS = 100;               // presets del 00 al 99
 const BUILTIN = ['Piano', 'Cuerdas', 'Pad', 'Campanas', 'Organo'];
 
 /* Escala del fader: posición 0..1 a decibeles */
@@ -42,9 +44,15 @@ if (!S?.scenes?.length) {
   S.quick = S.scenes.slice(0, 4).map(x => x.id); S.cur = S.scenes[0].id;
 } else old = null;
 S.scenes.forEach(x => { x.rev ??= { pos: .6, mute: false }; });
+// Cada preset vive en un número fijo y tiene un color
+if (S.scenes.some(x => x.slot == null)) S.scenes.forEach((x, i) => { x.slot = i; x.hue = [0, 5, 2, 4, 6, 1, 7, 3][i % 8]; });
+const sort = () => S.scenes.sort((a, b) => a.slot - b.slot);
+sort();
+const at = n => S.scenes.find(x => x.slot === n);
+const two = n => String(n).padStart(2, '0');
 const byId = id => S.scenes.find(x => x.id === id);
 const cur = () => byId(S.cur) || S.scenes[0];
-const num = sc => String(S.scenes.indexOf(sc) + 1).padStart(2, '0');
+const num = sc => two(sc.slot);
 
 const layers = COLORS.map((c, i) => ({ i, c, ...cur().ch[i], inst: null, g: 0, awake: false }));
 const master = { c: '#fff', pos: S.master, mute: false, master: true };
@@ -192,7 +200,10 @@ function wake(l) {
   sync(l);
   if (l.pad) for (const [n, v] of new Map([...sus, ...held])) synth.noteOn(ch(l), n, v);
 }
-const target = l => l.mute || l.i >= nch ? 0 : toGain(l.pos);
+// Solo: si hay algún canal en solo, los demás callan. Es momentáneo, no se guarda en el preset.
+const soloing = () => layers.some(l => l.solo && l.i < nch);
+const heard = l => !l.mute && l.i < nch && (l.solo || !soloing());
+const target = l => heard(l) ? toGain(l.pos) : 0;
 function ramps() {               // suaviza los movimientos y duerme al llegar a cero
   if (synth && !busy) for (const l of layers) {
     const t = target(l);
@@ -279,6 +290,7 @@ async function change(sc) {
     if (tails.delete(grp)) GROUPS[grp].forEach(cutCh);
   }
   S.cur = sc.id; Object.assign(rev, sc.rev); paint(rev);
+  layers.forEach(l => { l.solo = false; });
   for (const l of layers) {
     Object.assign(l, sc.ch[l.i]);
     if (synth) {
@@ -359,8 +371,12 @@ for (const s of strips) {
     const x = el('span', '', sc); x.textContent = t; x.style.setProperty('--p', p);
   }
   s.cap = el('div', 'cap', fd); s.db = el('div', 'db', st);
-  s.mu = el('button', 'mu', st); s.mu.textContent = 'Mute';
+  const ms = el('div', 'ms', st); s.mu = el('button', 'mu', ms); s.mu.textContent = 'Mute';
   s.mu.onclick = () => { s.mute = !s.mute; paint(s); ramps(); save(); head(); };
+  if (!s.master && !s.fx) {
+    s.so = el('button', 'mu so', ms); s.so.textContent = 'Solo';
+    s.so.onclick = () => { s.solo = !s.solo; layers.forEach(paint); ramps(); };
+  }
   Object.entries({ role: 'slider', tabindex: 0, 'aria-orientation': 'vertical', 'aria-valuemin': 0, 'aria-valuemax': 100 }).forEach(a => fd.setAttribute(...a));
   // Arrastre relativo: tocar el fader nunca hace saltar el volumen
   let drag = null, tap = 0;
@@ -390,27 +406,107 @@ function paint(s) {
   const d = toDb(s.pos), t = s.mute ? 'Mute' : s.pos ? (d > .05 ? '+' : '') + d.toFixed(1).replace('-0.0', '0.0').replace('.', ',') : 'Off';
   s.cap.style.bottom = `calc(${s.pos} * (100% - var(--cap)))`;
   s.db.textContent = t; s.mu.setAttribute('aria-pressed', s.mute);
-  s.el.classList.toggle('zz', s.mute || !s.pos);
+  s.el.classList.toggle('zz', !s.pos || (s.so ? !heard(s) : s.mute));
+  if (s.so) { s.so.setAttribute('aria-pressed', !!s.solo); s.so.setAttribute('aria-label', 'Solo ' + s.nm.textContent); }
   s.fd.setAttribute('aria-valuenow', Math.round(s.pos * 100)); s.fd.setAttribute('aria-valuetext', t);
   s.fd.setAttribute('aria-label', 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
 }
 const names = () => { layers.forEach(l => { l.nm.textContent = label(l.inst?.name || l.want); paint(l); }); head(); };
 
+/* ---------- Arrastrar y soltar ---------- */
+/* Con el dedo: mantener apretado un instante levanta la pieza. Un toque normal sigue siendo un toque. */
+let lifted = null;
+addEventListener('touchmove', e => { if (lifted) e.preventDefault(); }, { passive: false });
+/* hold: qué hacer si se mantiene apretado sin mover */
+function draggable(node, sel, drop, hold) {
+  let t = 0, t2 = 0, far = false, x0, y0, id = null, skip = false, ghost, over, dx, dy, y = 0;
+  const lift = () => {
+    lifted = node; skip = true; navigator.vibrate?.(15);
+    const b = node.getBoundingClientRect(); ghost = node.cloneNode(true); ghost.removeAttribute('id');
+    ghost.classList.add('ghost'); ghost.style.width = b.width + 'px'; ghost.style.height = b.height + 'px'; dx = x0 - b.left; dy = y0 - b.top;
+    ghost.style.setProperty('--q', b.width + 'px');
+    ghost.style.setProperty('--c', getComputedStyle(node).getPropertyValue('--c'));
+    (node.closest('dialog') || document.body).append(ghost); node.classList.add('lift'); place(x0, y0); edge();
+  };
+  const place = (x, yy) => {
+    y = yy; ghost.style.left = x - dx + 'px'; ghost.style.top = yy - dy + 'px';
+    const o = document.elementFromPoint(x, yy)?.closest(sel); const n = o && o !== node ? o : null;
+    if (n !== over) { over?.classList.remove('over'); over = n; n?.classList.add('over'); }
+  };
+  const edge = () => {                     // acercarse al borde de la lista la desplaza
+    if (!lifted || lifted !== node) return;
+    const g = node.closest('dialog') && $('slots'), b = g?.getBoundingClientRect();
+    if (b && over?.dataset.slot != null) { if (y > b.bottom - 34) g.scrollTop += 7; else if (y < b.top + 34) g.scrollTop -= 7; }
+    requestAnimationFrame(edge);
+  };
+  const end = (e, ok) => {
+    if (e.pointerId !== id) return;
+    clearTimeout(t); clearTimeout(t2); id = null;
+    if (lifted !== node) return;
+    lifted = null; ghost.remove(); node.classList.remove('lift'); over?.classList.remove('over');
+    const o = over; over = null; if (hold && !far) { if (e.type !== 'pointercancel') hold(); } else if (ok) drop(o);
+  };
+  node.addEventListener('pointerdown', e => {
+    skip = far = false; if (id != null || e.button) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY;
+    if (e.pointerType !== 'mouse') t = setTimeout(lift, 280);
+    if (hold) t2 = setTimeout(() => { if (!far && id != null) { if (lifted !== node) skip = true; if (lifted === node) end({ pointerId: id, type: 'hold' }, false); else { id = null; hold(); } } }, 650);
+  });
+  addEventListener('pointermove', e => {
+    if (!node.isConnected || e.pointerId !== id) return;
+    if (Math.hypot(e.clientX - x0, e.clientY - y0) > 9) far = true;
+    if (lifted === node) return place(e.clientX, e.clientY);
+    if (far) { clearTimeout(t2); if (e.pointerType === 'mouse') { lift(); place(e.clientX, e.clientY); } else { clearTimeout(t); id = null; } }
+  }, { signal: node.gone?.signal });
+  addEventListener('pointerup', e => end(e, true), { signal: node.gone?.signal });
+  addEventListener('pointercancel', e => end(e, false), { signal: node.gone?.signal });
+  node.addEventListener('click', e => { if (skip) { skip = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+}
+
 /* ---------- Barra de presets ---------- */
-const quick = [0, 1, 2, 3].map(k => {
-  const b = el('button', 'q', $('quick')); el('b', '', b).textContent = k + 1; const t = el('span', '', b);
-  let hold = 0, long = false;
-  b.onpointerdown = () => { long = false; hold = setTimeout(() => { long = true; assign(k, S.cur); say(`Botón ${k + 1}: ${num(cur())} ${cur().name}.`); }, 650); };
-  b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(hold);
-  b.onclick = () => { if (long) return; if (byId(S.quick[k])) go(S.quick[k]); else openPre(); };
-  return { b, t };
-});
-function assign(k, id) { S.quick[k] = id; save(); head(); }
+const hue = sc => HUES[sc?.hue ?? 0][1];
+function assign(k, id) {                   // si ya estaba en otro botón, se intercambian
+  const j = S.quick.indexOf(id);
+  if (id && j >= 0) S.quick[j] = S.quick[k];
+  S.quick[k] = id; save(); head(); if ($('dpre').open) list();
+}
+let quickGone;
+/* Botones de acceso rápido: los mismos en la barra y en la ventana de presets */
+function drawQuick() {
+  quickGone?.abort(); quickGone = new AbortController();
+  for (const box of [$('quick'), $('dq')]) box.replaceChildren(...[0, 1, 2, 3].map(k => {
+    const q = byId(S.quick[k]), b = el('button', 'q' + (q ? '' : ' free')); b.dataset.q = k; b.gone = quickGone;
+    el('b', '', b).textContent = q ? num(q) : '+'; el('span', '', b).textContent = q ? q.name : 'Libre';
+    b.style.setProperty('--c', q ? hue(q) : '#5b4a62'); b.setAttribute('aria-pressed', q === cur());
+    b.setAttribute('aria-label', `Pad ${k + 1}: ` + (q ? `${num(q)} ${q.name}` : 'libre'));
+    b.onclick = async () => { if (q) { await go(q.id); if ($('dpre').open) { pick = cur().slot; list(); } } else if (box === $('quick')) openAsg(k); };
+    if (q) draggable(b, '.q', o => { if (o) assign(+o.dataset.q, q.id); else if (box === $('dq')) { S.quick[k] = null; save(); head(); list(); } }, box === $('quick') ? () => openAsg(k) : null);
+    return b;
+  }));
+}
+/* Menú del pad: elegir qué preset carga */
+function openAsg(k) {
+  $('asgt').textContent = 'Pad ' + (k + 1);
+  $('asgl').replaceChildren(...S.scenes.map(x => {
+    const b = el('button', 'ar'); b.style.setProperty('--c', hue(x)); b.setAttribute('aria-pressed', S.quick[k] === x.id);
+    el('b', '', b).textContent = num(x); el('span', '', b).textContent = x.name;
+    el('small', '', b).textContent = x.ch.slice(0, nch).filter(c => c.pos > 0 && !c.mute).map(c => label(c.want)).join(' + ') || 'Sin capas activas';
+    b.onclick = () => { assign(k, x.id); $('dasg').close(); };
+    return b;
+  }));
+  $('asgn').hidden = !S.quick[k];
+  $('asgn').onclick = () => { S.quick[k] = null; save(); head(); $('dasg').close(); };
+  if (!$('dasg').open) $('dasg').showModal();
+  $('asgl').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'center' });
+}
+$('asgp').onclick = () => { $('dasg').close(); openPre(); };
+let drawn = '';
 function head() {
   const c = cur();
-  $('num').textContent = num(c); $('cname').textContent = c.name;
+  $('num').textContent = num(c); $('cname').textContent = c.name; $('num').style.color = hue(c);
   $('store').disabled = !dirty();
-  quick.forEach(({ b, t }, k) => { const q = byId(S.quick[k]); t.textContent = q ? q.name : 'Libre'; b.setAttribute('aria-pressed', !!q && q.id === c.id); b.classList.toggle('free', !q); });
+  const key = JSON.stringify([S.cur, S.quick.map(id => { const q = byId(id); return q && [q.slot, q.name, q.hue]; })]);
+  if (key !== drawn && !lifted) { drawn = key; drawQuick(); }
 }
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1); $('store').onclick = store;
 
@@ -419,37 +515,61 @@ function twice(b, text, fn) {
   let t = 0; b.textContent = text;
   b.onclick = () => { if (t) { clearTimeout(t); t = 0; b.textContent = text; fn(); } else { b.textContent = '¿Seguro? Toca otra vez'; t = setTimeout(() => { t = 0; b.textContent = text; }, 2500); } };
 }
-function openPre() { list(); $('dpre').showModal(); }
+
+/* ---------- Ventana de presets: 00 a 99 ---------- */
+let pick = 0, slotGone;
+function openPre() { pick = cur().slot; $('dset').close(); $('dpre').showModal(); list(); $('slots').querySelector('.on')?.scrollIntoView({ block: 'center' }); }
 function list() {
-  const c = cur();
-  $('pname').value = c.name;
-  $('pup').disabled = S.scenes[0] === c; $('pdown').disabled = S.scenes.at(-1) === c; $('pdel').disabled = S.scenes.length < 2;
-  $('plist').replaceChildren(...S.scenes.map(sc => {
-    const li = el('li', sc === c ? 'on' : '');
-    const g = el('button', 'go', li); el('b', '', g).textContent = num(sc); el('span', '', g).textContent = sc.name;
-    g.onclick = async () => { await go(sc.id); list(); };
-    for (let k = 0; k < 4; k++) {
-      const q = el('button', 'as', li); q.textContent = k + 1; q.setAttribute('aria-pressed', S.quick[k] === sc.id);
-      q.setAttribute('aria-label', `Asignar ${sc.name} al botón ${k + 1}`);
-      q.onclick = () => { assign(k, S.quick[k] === sc.id ? null : sc.id); list(); };
-    }
-    return li;
+  slotGone?.abort(); slotGone = new AbortController();
+  const top = $('slots').scrollTop, sc = at(pick);
+  $('slots').replaceChildren(...Array.from({ length: SLOTS }, (_, n) => {
+    const x = at(n), b = el('button', 'sl' + (x ? '' : ' free') + (n === pick ? ' on' : '')); b.dataset.slot = n; b.gone = slotGone;
+    if (x) b.style.setProperty('--c', hue(x));
+    el('b', '', b).textContent = two(n); el('span', '', b).textContent = x ? x.name : '';
+    b.setAttribute('aria-label', two(n) + ' ' + (x ? x.name : 'vacío'));
+    b.onclick = async () => { pick = n; if (x) await go(x.id); list(); };
+    if (x) draggable(b, '.sl,.q', o => {
+      if (!o) return;
+      if (o.dataset.q != null) return assign(+o.dataset.q, x.id);
+      const m = +o.dataset.slot, y = at(m); x.slot = m; if (y) y.slot = n; sort();
+      pick = m; save(); head(); list();
+    });
+    return b;
   }));
+  $('slots').scrollTop = top;
+  $('pt').textContent = sc ? `Preset ${two(pick)}` : `${two(pick)} está vacío`;
+  $('pused').hidden = !sc; $('pfree').hidden = !!sc;
+  if (!sc) { $('pcopy').textContent = `Guardar aquí "${cur().name}"`; return; }
+  if (document.activeElement !== $('pname')) $('pname').value = sc.name;
+  $('hues').replaceChildren(...HUES.map(([t, c], k) => { const b = el('button'); b.style.setProperty('--c', c); b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', sc.hue === k); b.onclick = () => { sc.hue = k; save(); head(); list(); }; return b; }));
+  $('pq').replaceChildren(...[0, 1, 2, 3].map(k => { const b = el('button'), on = S.quick[k] === sc.id; b.textContent = k + 1; b.setAttribute('aria-label', 'Pad ' + (k + 1)); b.setAttribute('aria-pressed', on); b.onclick = () => assign(k, on ? null : sc.id); return b; }));
+  $('pdel').disabled = S.scenes.length < 2;
 }
-const add = async (name, chs, rv) => { const sc = scene(name, chs, rv), i = S.scenes.indexOf(cur()); S.scenes.splice(i + 1, 0, sc); const k = S.quick.findIndex(x => !byId(x)); if (k >= 0) S.quick[k] = sc.id; save(); await go(sc.id); list(); $('pname').select(); };
-$('bcur').onclick = openPre;
-$('pname').oninput = e => { cur().name = e.target.value.trim() || 'Sin nombre'; save(); head(); const o = $('plist').querySelector('.on span'); if (o) o.textContent = cur().name; };
-$('pnew').onclick = () => add('Nuevo', BUILTIN.map((w, i) => chan(w, i ? 0 : ZERO)));
-$('pdup').onclick = () => add(cur().name + ' 2', layers.map(({ snd, want, pos, mute, pad, send }) => ({ snd, want, pos, mute, pad, send })), { pos: rev.pos, mute: rev.mute });
-const shift = d => { const i = S.scenes.indexOf(cur()); S.scenes.splice(i + d, 0, S.scenes.splice(i, 1)[0]); save(); head(); list(); };
-$('pup').onclick = () => shift(-1); $('pdown').onclick = () => shift(1);
+async function create(name, chs, rv, h) {
+  const x = Object.assign(scene(name, chs, rv), { slot: pick, hue: h });
+  S.scenes.push(x); sort(); save(); await go(x.id); head(); list(); $('pname').select();
+}
+$('bcur').onclick = openPre; $('bpre').onclick = openPre;
+$('pname').oninput = e => { const x = at(pick); if (!x) return; x.name = e.target.value.trim() || 'Sin nombre'; save(); head(); $('slots').children[pick].querySelector('span').textContent = x.name; };
+$('pnew').onclick = () => create('Nuevo', BUILTIN.map((w, i) => chan(w, i ? 0 : ZERO)), undefined, pick % HUES.length);
+$('pcopy').onclick = () => create(cur().name, layers.map(grab), { pos: rev.pos, mute: rev.mute }, cur().hue);
 twice($('pdel'), 'Eliminar', async () => {
-  const c = cur(), i = S.scenes.indexOf(c);
-  await go((S.scenes[i + 1] || S.scenes[i - 1]).id);
-  if (cur() === c) return;
+  const c = at(pick); if (!c || S.scenes.length < 2) return;
+  if (c === cur()) { const i = S.scenes.indexOf(c); await go((S.scenes[i + 1] || S.scenes[i - 1]).id); if (cur() === c) return; }
   S.scenes.splice(S.scenes.indexOf(c), 1); S.quick = S.quick.map(x => x === c.id ? null : x);
   save(); head(); list();
 });
+
+/* Arrastrar el nombre de un canal sobre otro los intercambia */
+const grab = ({ snd, want, pos, mute, pad, send }) => ({ snd, want, pos, mute, pad, send });
+function swapCh(i, j) {
+  if (busy || going) return;
+  const c = cur().ch, a = layers[i], b = layers[j], t = grab(a);
+  [c[i], c[j]] = [c[j], c[i]]; [a.solo, b.solo] = [b.solo, a.solo]; Object.assign(a, grab(b)); Object.assign(b, t);
+  if (synth) for (const l of [a, b]) { cutOff(l); choose(l); sync(l); setSend(l); setGain(l, target(l)); l.awake = l.g > 0; }
+  names(); save();
+}
+layers.forEach(l => { l.el.dataset.ch = l.i; draggable(l.nm.parentNode, '.ch[data-ch]', o => { if (o && +o.dataset.ch !== l.i) swapCh(l.i, +o.dataset.ch); }); });
 
 const buf = new Float32Array(1024);
 function frame() {
@@ -555,7 +675,7 @@ function channels() {
   layers.forEach(l => { l.el.hidden = l.i >= nch; });
   $('nch').replaceChildren(...[4, 5].map(n => {
     const b = document.createElement('button'); b.textContent = n + ' + master'; b.setAttribute('aria-pressed', n === nch);
-    b.onclick = () => { nch = n; channels(); save(); head(); };
+    b.onclick = () => { nch = n; channels(); layers.forEach(paint); save(); head(); };
     return b;
   }));
 }
