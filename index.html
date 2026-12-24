@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
+<title>NoDAW Keys</title>
+<style>
+:root{color-scheme:dark;--bg:#1c1220;--pan:#2b1d31;--line:#4a3553;--ink:#f7eef5;--dim:#c0aac6;--hot:#ff6a5c;--ok:#74dcc4}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-x:clip}
+main{max-width:760px;margin:auto;padding:16px 16px 32px;display:grid;gap:20px}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:0 0 8px}p{margin:0}
+.dim{color:var(--dim);font-size:14px}
+button,select,.file{font:inherit;color:var(--ink);background:var(--pan);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:8px 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible+span{outline:3px solid var(--ok);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+#on{background:var(--hot);border-color:var(--hot);color:#2a0b0b;font-weight:700;font-size:18px;min-height:60px;width:100%}
+.hero{background:var(--pan);border-radius:14px;padding:16px}
+.big{font-size:56px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.big small{font-size:20px;font-weight:500;color:var(--dim)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#modes button[aria-pressed=true]{background:var(--ok);color:#0c2a24;border-color:var(--ok);font-weight:600}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0 0}
+dt{font-size:13px;color:var(--dim)}dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.layer{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.layer>button[aria-pressed=true]{background:var(--hot);border-color:var(--hot);color:#2a0b0b;font-weight:700}
+.layer>button{padding:8px 4px}select{width:100%}
+.file input{position:absolute;opacity:0;width:1px;height:1px}.file{display:inline-flex;align-items:center;position:relative}
+#keys{display:flex;height:150px;position:relative;touch-action:none;user-select:none;-webkit-user-select:none}
+#keys div{flex:1;background:#f4eaf2;border:1px solid #1c1220;border-radius:0 0 7px 7px}
+#keys div.b{position:absolute;top:0;height:60%;width:8%;background:#1c1220;z-index:1;border:1px solid var(--line)}
+#keys div.d{background:var(--hot)}
+#msg{min-height:24px;overflow-wrap:anywhere}#msg.err{color:var(--hot)}
+</style></head><body><main>
+<header><h1>NoDAW Keys</h1><p class="dim">Etapa 1, prueba de latencia: teclado, sonido SF2 y salida por el jack</p></header>
+<button id="on">Encender sonido y MIDI</button>
+<p id="msg" role="status">Conecta el teclado por USB y enciende.</p>
+<section class="hero">
+<div class="big"><span id="lat">–</span> <small>ms estimados</small></div>
+<p class="dim">Lo que declara el navegador más la espera del MIDI. No incluye el teclado; manda lo que sientes al tocar.</p>
+<dl><div><dt>Teclado</dt><dd id="dev">Sin conectar</dd></div><div><dt>Última nota</dt><dd id="note">–</dd></div><div><dt>Espera MIDI</dt><dd id="wait">–</dd></div><div><dt>Voces sonando</dt><dd id="voc">0</dd></div><div><dt>Cortes de audio</dt><dd id="cut">–</dd></div></dl>
+</section>
+<section><h2>Velocidad del audio</h2><div class="row" id="modes"></div><p class="dim">Si escuchas chasquidos, sube un nivel. Al cambiar, el audio se reinicia.</p></section>
+<section><h2>Capas</h2><p class="dim" style="margin-bottom:8px">Una capa apagada no recibe notas ni gasta voces. Enciende de a una y escucha cuándo empieza a cortarse.</p><div id="layers"></div></section>
+<section><h2>Probar sin teclado</h2><div id="keys"></div><div class="row" style="margin-top:10px"><button id="dn">Octava −</button><button id="up">Octava +</button><button id="load">Exigir 10 s</button><button id="panic">Pánico</button></div></section>
+<section><h2>Resultado</h2><div class="row"><button id="copy">Copiar resultado</button></div><textarea id="out" readonly rows="7" hidden style="width:100%;margin-top:8px;font:14px/1.4 monospace;background:var(--pan);color:var(--ink);border:1px solid var(--line);border-radius:8px"></textarea></section>
+<p class="dim">Los archivos SF2 se leen en este dispositivo y no se suben a ninguna parte. Motor: <a style="color:var(--ok)" href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>, Apache 2.0.</p>
+</main>
+<script type="module" src="app.js"></script></body></html>
