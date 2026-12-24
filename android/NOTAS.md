@@ -8,7 +8,7 @@ Primera APK de prueba. Misma pantalla que la versión web, con el sonido y el MI
 - El buffer se ajusta en vivo, sin reiniciar el audio.
 - Los volúmenes de los presets se pueden comparar yendo y viniendo, y se guardan todos juntos.
 
-Probada en Android 12, 14 y 15 emulados. Falta medir la latencia en teléfonos reales con teclado USB.
+Probada en Android 12, 14 y 15 emulados. Falta medir la latencia en teléfonos reales con teclado USB. En una prueba con Android 14, el sistema cerró la app mientras estaba en segundo plano.
 
 **Límites de esta versión**
 - Acepta SF2, todavía no SF3.

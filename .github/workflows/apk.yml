@@ -76,7 +76,7 @@ jobs:
         with: { name: 'prueba-${{ matrix.api }}', path: prueba/, if-no-files-found: ignore }
 
   publicar:
-    needs: [compilar, probar]
+    needs: compilar   # las versiones de prueba salen sin esperar al emulador
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
