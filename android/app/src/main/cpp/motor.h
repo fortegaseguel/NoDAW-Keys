@@ -60,6 +60,63 @@ private:
     std::array<size_t, 8> len{}, pos{}; std::array<float, 8> fb{}, lp{}; size_t pw = 0, preLen = 0;
 };
 
+/* EQ general de cuatro bandas, iguales a las de la versión web (app.js). Fórmulas RBJ. */
+class Ecualizador {
+public:
+    void start(float rate) {
+        static const float hz[] = {100, 250, 2500, 8000};
+        for (int i = 0; i < 4; i++) { const float w = 6.2831853f * hz[i] / rate; co[i] = std::cos(w); al[i] = std::sin(w) / (i == 0 || i == 3 ? 1.4142136f : 1.6f); coef(i); }
+        z = {};
+    }
+    void set(int i, float db) { want[i].store(std::min(12.f, std::max(-12.f, db))); }
+    void process(float *L, float *R, int n) {
+        for (int i = 0; i < 4; i++) {
+            const float w = want[i].load(std::memory_order_relaxed);
+            if (g[i] != w) { g[i] = std::fabs(w - g[i]) < .05f ? w : g[i] + (w - g[i]) * .2f; coef(i); }   // sin saltos
+            if (g[i] == 0) { z[i] = {}; continue; }
+            const auto &c = k[i]; auto &s = z[i];
+            for (int j = 0; j < n; j++) {
+                const float a = L[j], b = R[j], x = c[0] * a + s[0], y = c[0] * b + s[2];
+                s[0] = c[1] * a - c[3] * x + s[1]; s[1] = c[2] * a - c[4] * x + 1e-20f;
+                s[2] = c[1] * b - c[3] * y + s[3]; s[3] = c[2] * b - c[4] * y + 1e-20f;
+                L[j] = x; R[j] = y;
+            }
+        }
+    }
+private:
+    void coef(int i) {
+        const float A = std::pow(10.f, g[i] / 40.f), c = co[i], a = al[i]; float b0, b1, b2, a0, a1, a2;
+        if (i == 1 || i == 2) { b0 = 1 + a * A; b1 = -2 * c; b2 = 1 - a * A; a0 = 1 + a / A; a1 = -2 * c; a2 = 1 - a / A; }
+        else {
+            const float q = 2 * std::sqrt(A) * a, s = i ? -1.f : 1.f;   // s: repisa grave o aguda
+            b0 = A * ((A + 1) - s * (A - 1) * c + q); b1 = s * 2 * A * ((A - 1) - s * (A + 1) * c); b2 = A * ((A + 1) - s * (A - 1) * c - q);
+            a0 = (A + 1) + s * (A - 1) * c + q; a1 = -s * 2 * ((A - 1) + s * (A + 1) * c); a2 = (A + 1) + s * (A - 1) * c - q;
+        }
+        k[i] = {b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+    }
+    std::array<std::atomic<float>, 4> want{}; std::array<float, 4> g{}, co{}, al{};
+    std::array<std::array<float, 5>, 4> k{}; std::array<std::array<float, 4>, 4> z{};
+};
+
+/* Limitador sin retardo: baja el nivel solo cuando el pico supera el techo. Igual a limitador.js. */
+class Limitador {
+public:
+    void start(float rate) { env = 0; hold = 0; g = 1; rel = std::exp(-1.f / (rate * .15f)); atk = 1.f - std::exp(-1.f / (rate * .0005f)); keep = int(rate * .03f); }
+    void process(float *L, float *R, int n) {
+        for (int i = 0; i < n; i++) {
+            const float p = std::max(std::fabs(L[i]), std::fabs(R[i]));
+            if (p >= env) { env = p; hold = keep; } else if (hold) hold--; else env = env * rel + 1e-20f;
+            const float t = env > TOP ? TOP / env : 1.f;
+            g = t < g ? g + (t - g) * atk : t;
+            L[i] = soft(L[i] * g); R[i] = soft(R[i] * g);
+        }
+    }
+private:
+    static constexpr float TOP = .85f;
+    static float soft(float x) { const float a = std::fabs(x); return a < TOP ? x : std::copysign(TOP + .14f * std::tanh((a - TOP) / .14f), x); }
+    float env = 0, g = 1, rel = 0, atk = 0; int hold = 0, keep = 0;
+};
+
 class Motor {
 public:
     ~Motor() { stop(); }
@@ -110,7 +167,7 @@ private:
         if (!synth) return false;
         for (int c = 0; c < CH; c++) fluid_synth_set_channel_type(synth, c, CHANNEL_TYPE_MELODIC);
         k = 1.f - std::exp(-1.f / (rate * .004f));
-        reverb.start(rate);
+        reverb.start(rate); eq.start(rate); lim.start(rate);
         ready.store(true);
         return true;
     }
@@ -190,6 +247,7 @@ public:
     void gain(int c, float g) { want[c].store(g); }
     void reverbGain(float g) { wantRev.store(g); }
     void master(float g) { wantOut.store(g); }
+    void equalizer(int i, float db) { eq.set(i, db); }
     void room(int r) { reverb.set(r); }
 
     /* Genera audio estéreo intercalado. Corre en el hilo de audio: sin memoria nueva ni esperas. */
@@ -215,8 +273,12 @@ public:
                 curRev += (rw - curRev) * k; curOut += (ow - curOut) * k;
                 const float a = wetL[i] * curRev, b = wetR[i] * curRev;
                 rp = std::max(rp, std::max(std::fabs(a), std::fabs(b)));
-                out[i * 2] = soft((mixL[i] + a) * curOut); out[i * 2 + 1] = soft((mixR[i] + b) * curOut);
-                op = std::max(op, std::max(std::fabs(mixL[i] + a), std::fabs(mixR[i] + b)) * curOut);
+                mixL[i] = (mixL[i] + a) * curOut; mixR[i] = (mixR[i] + b) * curOut;
+            }
+            eq.process(mixL.data(), mixR.data(), n); lim.process(mixL.data(), mixR.data(), n);
+            for (int i = 0; i < n; i++) {
+                out[i * 2] = mixL[i]; out[i * 2 + 1] = mixR[i];
+                op = std::max(op, std::max(std::fabs(mixL[i]), std::fabs(mixR[i])));
             }
             if (rw == 0 && curRev < 1e-5f && curRev > 0) { curRev = 0; reverb.clear(); }
             hit(CH, rp); hit(CH + 1, op);
@@ -239,7 +301,6 @@ public:
 
     static constexpr float LEVEL = .5f;                        // iguala el volumen de la versión web
 private:
-    static float soft(float x) { const float a = std::fabs(x); return a < .8f ? x : std::copysign(.8f + .19f * std::tanh((a - .8f) / .19f), x); }
     void silenceAll() { for (int c = 0; c < CH; c++) { fluid_synth_cc(synth, c, 64, 0); fluid_synth_all_sounds_off(synth, c); } }
     void hit(int i, float v) { float o = peak[i].load(std::memory_order_relaxed); while (v > o && !peak[i].compare_exchange_weak(o, v)) {} }
 
@@ -248,8 +309,8 @@ private:
     std::map<std::string, std::string> paths; std::set<std::tuple<std::string, int, int>> pins; std::map<int, std::tuple<std::string, int, int>> progs;
     std::atomic<int> live{0}, tail{0};
     std::array<std::atomic<float>, CH> want{}; std::array<float, CH> cur{};
-    std::atomic<float> wantRev{0}, wantOut{.55f}; float curRev = 0, curOut = 0, k = .01f, sr = 48000;
+    std::atomic<float> wantRev{0}, wantOut{2.2f}; float curRev = 0, curOut = 0, k = .01f, sr = 48000;
     std::array<std::atomic<float>, CH + 2> peak{};
     std::array<std::array<float, BLK>, CH * 2> dry{}; std::array<float, BLK> mixL{}, mixR{}, wetL{}, wetR{};
-    Reverb reverb;
+    Reverb reverb; Ecualizador eq; Limitador lim;
 };

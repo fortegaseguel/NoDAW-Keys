@@ -1,4 +1,4 @@
-**Novedades de la 0.1.1:** la app prueba todas las vías de audio del teléfono y usa la más rápida. En Ajustes se puede comparar cada una de oído.
+**Novedades de la 0.1.2:** suena 12 dB más fuerte, con un limitador que evita la distorsión, EQ general de cuatro bandas (botón EQ bajo Volumen), una sola lista de sonidos con el botón **Subir sonido** a la vista, al cambiar de preset lo anterior se desvanece en unos 2 segundos, y al subir un fader entra el acorde que tengas apretado.
 
 Misma pantalla que la versión web, con el sonido y el MIDI manejados directo por Android para bajar la latencia.
 

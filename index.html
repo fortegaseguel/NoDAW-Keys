@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=13">
+<link rel="stylesheet" href="estilo.css?v=14">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
   <div id="left"><button id="bcur" title="Abrir presets"><b id="num">00</b><span id="cname"></span><small id="dev" class="off">Sin teclado</small></button>
@@ -35,15 +35,18 @@
 </div></div>
 
 <dialog id="dch" aria-labelledby="cht">
-  <h2 id="cht"></h2>
-  <label class="file"><input type="file" id="file" multiple><span>Cargar desde el dispositivo (SF2 o SF3)</span></label>
+  <div id="chtop"><div><h2 id="cht"></h2><p class="dim" id="chp"></p></div>
+    <label class="file"><input type="file" id="file" multiple><span><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 15v5h16v-5"/></svg>Subir sonido</span></label></div>
   <p id="chm" role="status"></p>
-  <label for="snd">O elige uno ya cargado</label><select id="snd"></select>
-  <div id="chset">
-    <label for="ins">Instrumento</label><select id="ins"></select>
-    <label class="chk"><input type="checkbox" id="padm"><span>Entrar con el acorde apretado<small>Al subir el fader desde cero. Ideal para pads y cuerdas.</small></span></label>
-  </div>
-  <div class="row"><button class="pri" data-close>Listo</button></div>
+  <div id="sl"></div>
+  <div class="row"><button id="chx">Dejar vacío</button><button class="pri" data-close>Listo</button></div>
+</dialog>
+
+<dialog id="deq" aria-labelledby="eqt">
+  <div id="eqtop"><div><h2 id="eqt">EQ general</h2><p class="dim">Vale para todos los presets.</p></div><button id="eqon"></button><button class="pri" data-close>Listo</button></div>
+  <div class="row" id="eqp"></div>
+  <div id="eqb"></div>
+  <label id="lvl"><span>Nivel <small>general</small></span><input type="range" min="-12" max="12" step="1"><output></output></label>
 </dialog>
 
 <dialog id="dasg" aria-labelledby="asgt">
@@ -80,7 +83,7 @@
   <h2 id="sett">Ajustes</h2>
   <button id="bpre">Administrar presets y pads</button>
   <h3>Mis sonidos</h3>
-  <p class="dim" id="nolib">Aún no cargas ninguno. Toca el nombre de un canal para hacerlo.</p>
+  <p class="dim" id="nolib">Aún no cargas ninguno. Toca el nombre de un canal y luego Subir sonido.</p>
   <ul id="lib"></ul>
   <h3>Canales</h3>
   <div class="row" id="nch"></div>
@@ -96,4 +99,4 @@
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. <span id="ver">Motor: </span><a id="eng" href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=16"></script></body></html>
+<script type="module" src="app.js?v=17"></script></body></html>

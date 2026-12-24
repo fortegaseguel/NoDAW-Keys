@@ -26,9 +26,8 @@ const ZERO = .8;
 
 /* ---------- Estado ---------- */
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const isPad = w => w === 'Cuerdas' || w === 'Pad';
-const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false, pad: isPad(want) });
-const none = () => ({ snd: null, want: '', pos: 0, mute: false, pad: false });   // canal vacío
+const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false });
+const none = () => ({ snd: null, want: '', pos: 0, mute: false });   // canal vacío
 const scene = (name, ch, rev = { pos: .6, mute: false }, vol = { pos: .8, mute: false }) => ({ id: uid(), name, ch, rev: { ...rev }, vol: { ...vol } });
 const ROOMS = [['Sala', .9, .4], ['Salón', 2.2, .3], ['Catedral', 4.5, .22]];   // nombre, duración en segundos, brillo
 const factory = () => [
@@ -42,7 +41,7 @@ try { S = JSON.parse(localStorage.nodaw2 || 'null'); old = JSON.parse(localStora
 if (!S?.scenes?.length) {
   S = { mode: old?.mode, nch: old?.nch ?? 4, master: old?.master ?? .8, scenes: factory() };
   // Conserva la mezcla armada en la versión anterior como primer preset
-  if (old?.ch) S.scenes.unshift(scene('Mi mezcla', old.ch.map((c, i) => ({ ...chan(c.want || BUILTIN[i], c.pos ?? 0), mute: !!c.mute, pad: !!c.pad }))));
+  if (old?.ch) S.scenes.unshift(scene('Mi mezcla', old.ch.map((c, i) => ({ ...chan(c.want || BUILTIN[i], c.pos ?? 0), mute: !!c.mute }))));
   S.quick = S.scenes.slice(0, 4).map(x => x.id); S.cur = S.scenes[0].id;
 } else old = null;
 // El master es el volumen de cada preset (antes era uno solo para todos)
@@ -65,7 +64,8 @@ let room = S.room ?? 1;
 // Buffer de audio en muestras; null = automático. Convierte los tres niveles de la versión anterior.
 let bsize = S.buf !== undefined ? S.buf : ({ 0: 128, 2: 1920 })[S.mode] ?? null, applied = bsize, nch = S.nch === 5 ? 5 : 4;
 let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, last = 'sin hacer', editing = null;
-let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan
+let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan: cuándo se dejaron y con qué nivel
+const TRAIL = 2200;              // al cambiar de preset, lo anterior se desvanece en estos milisegundos, como los trails de una pedalera
 const held = new Map(), sus = new Map(), ctl = {}; let pedal = 0, bend = 8192;
 const save = () => { S.buf = bsize; S.nch = nch; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
 let sayT = 0;
@@ -129,7 +129,7 @@ async function bankSpan(blob) {
 }
 
 /* ---------- Reverb ---------- */
-let bus, conv, revOut, lastRev, lastOut, revOn = false, revT = 0;
+let eqs = [], bus, conv, revOut, lastRev, lastOut, revOn = false, revT = 0;
 function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscurece, como una sala
   const n = Math.round(c.sampleRate * secs), pre = Math.round(c.sampleRate * .012), b = new AudioBuffer({ length: n + pre, numberOfChannels: 2, sampleRate: c.sampleRate });
   for (let k = 0; k < 2; k++) {
@@ -213,7 +213,7 @@ function wake(l) {
   l.awake = true;
   if (!synth) return;
   sync(l);
-  if (l.pad) for (const [n, v] of new Map([...sus, ...held])) synth.noteOn(ch(l), n, v);
+  for (const [n, v] of new Map([...sus, ...held])) synth.noteOn(ch(l), n, v);
 }
 // Solo: si hay algún canal en solo, los demás callan. Es momentáneo, no se guarda en el preset.
 const soloing = () => layers.some(l => l.solo && l.i < nch);
@@ -228,9 +228,13 @@ function ramps() {               // suaviza los movimientos y duerme al llegar a
     if (l.g !== t) setGain(l, Math.abs(t - l.g) < .004 ? t : l.g + (t - l.g) * .4);
     if (t === 0 && l.g === 0 && l.awake) { l.awake = false; cutOff(l); }
   }
-  if (synth) for (const [g, t] of tails) if (performance.now() - t > 600 && GROUPS[g].every(c => !synth.midiChannels[c].voiceCount)) tails.delete(g);
+  if (synth) for (const [g, x] of tails) {   // se apaga de a poco aunque las teclas sigan apretadas
+    const k = 1 - (performance.now() - x.t) / TRAIL;
+    GROUPS[g].forEach((c, i) => { if (x.g[i]) synth.midiChannels[c].setSystemParameter('gain', k > 0 ? x.g[i] * k * k : 0); });
+    if (k < -.05) { GROUPS[g].forEach(cutCh); tails.delete(g); }
+  }
   if ((revOut || (native && synth)) && !busy) rampRev();
-  const o = master.mute ? 0 : .55;
+  const o = master.mute ? 0 : BASE * 10 ** (S.level / 20);
   if (native && synth && lastOut !== o) host.out(lastOut = o);
   routeSync();
   if (out1 && out1.last !== o) { out1.last = o; out1.gain.setTargetAtTime(o, ctx.currentTime, .015); }
@@ -258,7 +262,7 @@ async function bootNative() {
     if (S.path) { const x = paths().find(q => q.key === S.path); if (x) { host.path(x.i); Object.assign(s, refresh()); } }
     ctx = { state: 'running', sampleRate: s.rate, resume() {} };
     ctxRate = s.rate; BLOCK = s.burst; MAXBUF = Math.max(s.burst * 4, Math.min(s.cap, 4096));
-    host.buffer(bsize || 0); setRoom(room);
+    host.buffer(bsize || 0); setRoom(room); setEq();
     layers.forEach(l => { l.an = nativeMeter(() => ch(l)); }); rev.an = nativeMeter(16); master.an = nativeMeter(17);
     await ensure('inc'); await loadLibrary();
     // Deja en memoria los instrumentos de los presets, partiendo por el actual y los pads
@@ -295,12 +299,12 @@ async function boot() {
     await c.resume();
     await c.audioWorklet.addModule('spessasynth_processor.min.js');
     synth = new WorkletSynthesizer(c);
-    // Protección sin retardo: lineal hasta 0,8 y curva suave después
-    const pre = new GainNode(c, { gain: 0 }), half = new GainNode(c, { gain: .25 }), curve = new Float32Array(4097);
-    for (let i = 0; i < 4097; i++) { const x = (i / 2048 - 1) * 4, a = Math.abs(x); curve[i] = Math.sign(x) * (a < .8 ? a : .8 + .19 * Math.tanh((a - .8) / .19)); }
-    const soft = new WaveShaperNode(c, { curve });
-    synth.connect(pre); pre.connect(half); half.connect(soft); soft.connect(c.destination);
-    out1 = pre; master.an = meter(c); pre.connect(master.an);
+    await c.audioWorklet.addModule('limitador.js?v=1');
+    const pre = new GainNode(c, { gain: 0 }), lim = new AudioWorkletNode(c, 'limitador', { outputChannelCount: [2] });
+    synth.connect(pre);
+    eqs = EQ.map(([, , type, f, Q]) => new BiquadFilterNode(c, { type, frequency: f, Q, gain: 0 }));
+    const post = eqs.reduce((a, n) => a.connect(n), pre); setEq(); post.connect(lim); lim.connect(c.destination);
+    out1 = pre; master.an = meter(c); lim.connect(master.an);
     bus = new GainNode(c);
     revOut = new GainNode(c, { gain: 0 }); revOut.connect(pre); rev.an = meter(c); revOut.connect(rev.an);
     for (const n of GROUPS.flat()) synth.connectChannel(bus, n);
@@ -334,6 +338,28 @@ function repair(l) {                       // sonido perdido: deja el canal vac�
   say(`Canal ${l.i + 1}: no se pudo cargar su sonido.`, true);
 }
 
+/* ---------- EQ general ---------- */
+/* Cuatro bandas sobre toda la salida, después de la reverb. El motor nativo usa las mismas (motor.h). */
+const EQ = [['Graves', '100 Hz', 'lowshelf', 100, 1], ['Cuerpo', '250 Hz', 'peaking', 250, .8], ['Presencia', '2,5 kHz', 'peaking', 2500, .8], ['Brillo', '8 kHz', 'highshelf', 8000, 1]];
+const CURVES = [['Plano', [0, 0, 0, 0]], ['Más cuerpo', [5, 3, 0, 0]], ['Más power', [7, 2, 3, 2]], ['Más brillo', [0, 0, 2, 5]]];
+if (!Array.isArray(S.eq) || S.eq.length !== 4) S.eq = [0, 0, 0, 0];
+S.eqOn ??= true;
+S.level ??= 0;                             // nivel general en dB, aparte del volumen de cada preset
+const BASE = 2.2;                          // con 0 dB, un acorde llega cerca del techo del limitador
+function setEq() { EQ.forEach((_, i) => { const g = S.eqOn ? S.eq[i] : 0; if (native) host.eq(i, g); else if (eqs[i]) eqs[i].gain.setTargetAtTime(g, ctx.currentTime, .02); }); }
+function eqChanged() { if (synth) setEq(); save(); drawEq(); }
+function drawEq() {
+  const flat = S.eq.every(g => !g);
+  $('beq').setAttribute('aria-pressed', S.eqOn && !flat);
+  $('eqon').setAttribute('aria-pressed', S.eqOn); $('eqon').textContent = S.eqOn ? 'Activado' : 'Apagado';
+  [...$('eqb').children, $('lvl')].forEach((r, i) => {
+    const g = S.eq[i] ?? S.level, t = (g > 0 ? '+' : g < 0 ? '−' : '') + String(Math.abs(g)).replace('.', ',') + ' dB', n = r.querySelector('input');
+    n.value = g; n.setAttribute('aria-valuetext', t); r.querySelector('output').textContent = t;
+  });
+  $('eqb').classList.toggle('byp', !S.eqOn);
+  [...$('eqp').children].forEach((b, k) => b.setAttribute('aria-pressed', CURVES[k][1].join() === S.eq.join()));
+}
+
 /* ---------- Presets ---------- */
 /* Volúmenes en prueba: se conservan al ir y volver entre presets, hasta tocar Guardar o cerrar la app */
 const trial = new Map();
@@ -357,7 +383,7 @@ async function change(sc) {
     if (miss.length) say('');
     needs(sc).forEach(x => { const q = pool.get(x); if (q) q.t = performance.now(); });
     if (wantId) return;                    // llegó otro cambio mientras cargaba
-    tails.set(grp, performance.now());
+    tails.set(grp, { t: performance.now(), g: layers.map(l => l.g) });
     layers.forEach(l => synth.disconnectChannel(l.an, ch(l)));
     grp = (grp + 1) % GROUPS.length;
     if (tails.delete(grp)) GROUPS[grp].forEach(cutCh);
@@ -378,7 +404,7 @@ async function change(sc) {
 }
 const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId) || cur()); go(S.scenes[(i + d + n) % n].id); };
 /* Los sonidos se guardan solos; los niveles y mutes, solo con Guardar */
-const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; c.pad = l.pad; save(); };
+const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; save(); };
 const dirty = () => [...strips].some(l => { const c = l.fx ? cur().rev : l.master ? cur().vol : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
 function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; cur().vol = { pos: master.pos, mute: master.mute };
   trial.delete(cur().id); const n = trial.size;
@@ -501,6 +527,7 @@ for (const s of strips) {
   const ms = el('div', 'ms', st); s.mu = el('button', 'mu', ms); s.mu.textContent = 'Mute';
   // Mute y Solo se excluyen en un mismo canal: activar uno apaga el otro
   s.mu.onclick = () => { s.mute = !s.mute; if (s.mute && s.solo) s.solo = false; strips.forEach(paint); ramps(); save(); head(); };
+  if (s.master) { const b = el('button', 'mu eq', ms); b.id = 'beq'; b.textContent = 'EQ'; b.onclick = () => { drawEq(); $('deq').showModal(); }; }
   if (!s.master && !s.fx) {
     s.so = el('button', 'mu so', ms); s.so.textContent = 'Solo';
     s.so.onclick = () => { s.solo = !s.solo; if (s.solo) s.mute = false; layers.forEach(paint); ramps(); head(); };
@@ -539,6 +566,15 @@ function paint(s) {
   s.fd.setAttribute('aria-valuenow', Math.round(s.pos * 100)); s.fd.setAttribute('aria-valuetext', t);
   s.fd.setAttribute('aria-label', s.master ? 'Volumen del preset' : 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
 }
+EQ.forEach(([name, hz], i) => {
+  const r = el('label', '', $('eqb')), t = el('span', '', r); t.textContent = name; el('small', '', t).textContent = hz;
+  const n = el('input', '', r); Object.assign(n, { type: 'range', min: -12, max: 12, step: .5 }); el('output', '', r);
+  n.oninput = () => { const v = +n.value; S.eq[i] = Math.abs(v) < 1 ? 0 : v; S.eqOn = true; eqChanged(); };
+});
+CURVES.forEach(([t, g]) => { const b = el('button', '', $('eqp')); b.textContent = t; b.onclick = () => { S.eq = [...g]; S.eqOn = true; eqChanged(); }; });
+$('lvl').querySelector('input').oninput = e => { S.level = +e.target.value; save(); drawEq(); };
+$('eqon').onclick = () => { S.eqOn = !S.eqOn; eqChanged(); };
+drawEq();
 const names = () => { layers.forEach(l => { l.nm.textContent = l.snd ? label(l.inst?.name || l.want) : '+ Sonido'; paint(l); }); head(); };
 
 /* ---------- Arrastrar y soltar ---------- */
@@ -703,7 +739,7 @@ twice($('pdel'), 'Eliminar', async () => {
 });
 
 /* Arrastrar el nombre de un canal sobre otro los intercambia */
-const grab = ({ snd, want, pos, mute, pad }) => ({ snd, want, pos, mute, pad });
+const grab = ({ snd, want, pos, mute }) => ({ snd, want, pos, mute });
 function swapCh(i, j) {
   if (busy || going) return;
   const c = cur().ch, a = layers[i], b = layers[j], t = grab(a);
@@ -735,22 +771,34 @@ frame();
 function openCh(l) {
   if (!synth) return;
   editing = l; $('chm').textContent = ''; fill(); $('dch').showModal();
+  $('sl').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
 }
+/* Una sola lista: primero los sonidos propios y después los incluidos. Tocar uno lo pone en el canal. */
 function fill() {
-  const l = editing;
-  $('cht').textContent = `Canal ${l.i + 1} · ${num(cur())} ${cur().name}`;
-  $('snd').replaceChildren(new Option('Vacío', '', false, !l.snd), new Option('Sonidos incluidos', 'inc', false, l.snd === 'inc'), ...[...files].map(([id, f]) => new Option(f.name, id, false, l.snd === id)));
-  $('chset').hidden = !l.snd;
-  $('ins').replaceChildren(...(pool.get(l.snd)?.presets || []).map(p => new Option(label(p.name), p.name, false, p === l.inst)));
-  $('padm').checked = l.pad; 
+  const l = editing, box = $('sl'), top = box.scrollTop;
+  $('cht').textContent = `Canal ${l.i + 1}`; $('chp').textContent = `${num(cur())} ${cur().name}`;
+  box.style.setProperty('--c', l.c); box.replaceChildren();
+  const row = (to, name, on, fn, more) => {
+    const b = el('button', '', to); el('span', '', b).textContent = name; if (more) el('small', '', b).textContent = more;
+    b.setAttribute('aria-pressed', on); b.onclick = fn; return b;
+  };
+  if (files.size) el('h3', '', box).textContent = 'Mis sonidos';
+  for (const [id, f] of files) {
+    const on = l.snd === id, ps = on ? pool.get(id)?.presets || [] : [], many = ps.length > 1, name = f.name.replace(/\.sf[23]$/i, '');
+    const b = row(box, name, on, () => { if (!on) use(l, id); }, many ? `${ps.length} instrumentos, elige uno` : '');
+    if (!many) continue;                   // un archivo con varios instrumentos se abre ahí mismo
+    b.classList.add('open'); const g = el('div', 'ins', box);
+    for (const p of ps) row(g, p.name, p === l.inst, () => use(l, id, p.name));
+  }
+  el('h3', '', box).textContent = 'Incluidos en la app';
+  for (const n of BUILTIN) row(box, label(n), l.snd === 'inc' && l.want === n, () => use(l, 'inc', n));
+  $('chx').hidden = !l.snd; box.scrollTop = top;
 }
-$('ins').onchange = e => { const l = editing; l.want = e.target.value; cutOff(l); choose(l); if (l.awake) wake(l); names(); keepSound(l); };
-$('padm').onchange = e => { editing.pad = e.target.checked; keepSound(editing); };
+$('chx').onclick = () => use(editing, null);
 function rooms() {
   $('rooms').replaceChildren(...ROOMS.map(([t], k) => { const b = el('button'); b.textContent = t; b.setAttribute('aria-pressed', k === room); b.onclick = () => { setRoom(k); rooms(); }; return b; }));
 }
 rooms();
-$('snd').onchange = e => use(editing, e.target.value);
 $('file').onchange = async e => {
   const all = [...e.target.files], ids = [], bad = []; e.target.value = '';
   if (!all.length || busy) return;
@@ -764,25 +812,25 @@ $('file').onchange = async e => {
   if (bad.length) $('chm').textContent += ` No se pudo leer ${bad.join(' ')}`;
   if (lost) $('chm').textContent += ' No cabe en el almacenamiento: habrá que cargarlo de nuevo al volver.';
 };
-async function use(l, id) {
+async function use(l, id, want = l.want) {
   if (busy || going) return false;
   if (!id) {                               // vaciar el canal
     if (synth) cutOff(l);
     Object.assign(l, none()); l.inst = null; Object.assign(cur().ch[l.i], none());
     $('chm').textContent = ''; fill(); names(); save(); return true;
   }
-  busy = true; $('snd').disabled = $('ins').disabled = true;
+  busy = true; $('sl').inert = true;
   const f = files.get(id); let ok = false;
-  $('chm').textContent = f ? `Cargando ${f.name} (${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB)…` : '';
+  $('chm').textContent = f && !pool.has(id) ? `Cargando ${f.name} (${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB)…` : '';
   try {
     await ensure(id, new Set([id, ...layers.filter(x => x !== l).map(x => x.snd)]));
     cutOff(l); l.snd = id; const ps = pool.get(id).presets;
-    l.want = (ps.find(p => p.name === l.want) || (id === 'inc' && ps.find(p => p.name === BUILTIN[l.i])) || ps[0]).name;
+    l.want = (ps.find(p => p.name === want) || ps[0]).name;
     if (!l.pos) l.pos = cur().ch[l.i].pos = ZERO;      // que se oiga apenas se carga
     layers.forEach(choose); keepSound(l); ok = true;
-    if (f) $('chm').textContent = ps.length === 1 ? 'Listo: 1 instrumento.' : `Listo: ${ps.length} instrumentos.`;
+    $('chm').textContent = '';
   } catch (e) { $('chm').textContent = 'No se pudo cargar. ' + e.message; }
-  busy = false; $('snd').disabled = $('ins').disabled = false; fill(); names(); zero();
+  busy = false; $('sl').inert = false; fill(); names(); zero();
   return ok;
 }
 /* Biblioteca: ver y borrar los sonidos propios */
