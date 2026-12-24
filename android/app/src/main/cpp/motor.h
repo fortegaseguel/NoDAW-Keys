@@ -113,7 +113,7 @@ public:
         }
         return out;
     }
-    void unload(const std::string &id) { auto f = fonts.find(id); if (synth && f != fonts.end()) { fluid_synth_sfunload(synth, f->second, 1); fonts.erase(f); } }
+    void unload(const std::string &id) { auto f = fonts.find(id); if (synth && f != fonts.end()) { fluid_synth_sfunload(synth, f->second, 0); fonts.erase(f); } }
     /* Deja un instrumento listo en memoria, para que cambiar de preset no tenga que leer el archivo */
     bool pin(const std::string &id, int bank, int prog) { auto f = fonts.find(id); return synth && f != fonts.end() && fluid_synth_pin_preset(synth, f->second, bank, prog) == FLUID_OK; }
     bool program(int c, const std::string &id, int bank, int prog) { auto f = fonts.find(id); return synth && f != fonts.end() && fluid_synth_program_select(synth, c, f->second, bank, prog) == FLUID_OK; }

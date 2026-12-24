@@ -453,13 +453,13 @@ function scan() {
 let noticeT = 0;
 function notice(bad, text, more) {
   const a = $('alert'); clearTimeout(noticeT);
-  $('alertt').textContent = text; $('alertm').textContent = more; a.className = bad ? 'bad' : 'good';
+  $('alertt').textContent = text; $('alertm').textContent = more; a.className = (bad ? 'bad' : 'good') + ' show';
   document.body.classList.toggle('down', bad);
-  try { a.hidePopover(); } catch { /* no estaba visible */ }
-  try { a.showPopover(); } catch { a.classList.add('nopop'); }
+  if (a.popover) { if (a.matches(':popover-open')) a.hidePopover(); a.showPopover(); }   // sobre cualquier ventana abierta
   if (!bad) noticeT = setTimeout(quiet1, 2500);
 }
-function quiet1() { document.body.classList.remove('down'); $('alert').classList.remove('nopop'); try { $('alert').hidePopover(); } catch { /* ya oculto */ } }
+function quiet1() { document.body.classList.remove('down'); const a = $('alert'); a.classList.remove('show'); if (a.popover && a.matches(':popover-open')) a.hidePopover(); }
+if ('popover' in HTMLElement.prototype) $('alert').popover = 'manual';
 $('alert').onclick = () => { lost.clear(); quiet1(); if (ctx?.state !== 'running') ctx?.resume(); };
 /* Revisión propia cada 3 segundos, por si el navegador no informa el cambio */
 let checking = false;

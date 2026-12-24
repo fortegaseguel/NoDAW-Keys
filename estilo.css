@@ -43,8 +43,8 @@ header{--q:clamp(64px,min(26dvh,11.8vw),150px);display:grid;grid-template-column
 #dev::before{content:"";flex:none;width:11px;height:11px;border-radius:50%;background:#3df0c0;box-shadow:0 0 7px #3df0c0}
 #dev.off{background:#2a2030;color:var(--dim)}#dev.off::before{background:#7a6682;box-shadow:none}
 /* Aviso de desconexión: franja abajo y marco rojo, visible de lejos sin tapar pads ni faders */
-#alert{position:fixed;inset:auto auto 8px 50%;transform:translateX(-50%);margin:0;padding:9px 20px;border-radius:10px;min-height:46px;width:max-content;max-width:94vw;align-items:center;gap:12px;font-size:19px;line-height:1.15;text-align:left;box-shadow:0 6px 24px #000c}
-#alert:popover-open,#alert.nopop{display:flex}#alert:not(:popover-open):not(.nopop){display:none}
+#alert{border:0;z-index:9;position:fixed;inset:auto auto 8px 50%;transform:translateX(-50%);margin:0;padding:9px 20px;border-radius:10px;min-height:46px;width:max-content;max-width:94vw;align-items:center;gap:12px;font-size:19px;line-height:1.15;text-align:left;box-shadow:0 6px 24px #000c}
+#alert{display:none}#alert.show{display:flex}
 #alert b{font-size:21px}#alert span:empty{display:none}
 #alert.bad{background:#e5262b;color:#fff}#alert.good{background:var(--ok);color:#0c2a24}
 body.down::after{content:"";position:fixed;inset:0;z-index:6;pointer-events:none;border:5px solid #ff2d33;animation:down 1s ease-in-out infinite alternate}@keyframes down{to{opacity:.25}}

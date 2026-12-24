@@ -6,6 +6,9 @@ Primera APK de prueba. Misma pantalla que la versión web, con el sonido y el MI
 - Motor FluidSynth con salida Oboe de baja latencia.
 - Las notas del teclado van directo al motor, sin pasar por la pantalla.
 - El buffer se ajusta en vivo, sin reiniciar el audio.
+- Los volúmenes de los presets se pueden comparar yendo y viniendo, y se guardan todos juntos.
+
+Probada en Android 12, 14 y 15 emulados. Falta medir la latencia en teléfonos reales con teclado USB.
 
 **Límites de esta versión**
 - Acepta SF2, todavía no SF3.
