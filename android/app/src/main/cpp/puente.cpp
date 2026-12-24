@@ -129,7 +129,7 @@ F(void, silencio)(JNIEnv *, jclass) { motor.silence(); }
 F(void, nivel)(JNIEnv *, jclass, jint c, jfloat g) { if (c >= 0 && c < CH) motor.gain(c, g); }
 F(void, reverb)(JNIEnv *, jclass, jfloat g) { motor.reverbGain(g); }
 F(void, sala)(JNIEnv *, jclass, jint k) { if (k >= 0 && k < 3) motor.room(k); }
-F(void, ecualizar)(JNIEnv *, jclass, jint i, jfloat db) { if (i >= 0 && i < 4) motor.equalizer(i, db); }
+F(void, ecualizar)(JNIEnv *, jclass, jint i, jfloat hz, jfloat db) { if (i >= 0 && i < 3) motor.equalizer(i, hz, db); }
 F(void, general)(JNIEnv *, jclass, jfloat g) { motor.master(g); }
 F(jstring, medidores)(JNIEnv *e, jclass) { std::string s; char t[24]; for (int i = 0; i < CH + 2; i++) { snprintf(t, sizeof t, i ? ",%.5f" : "%.5f", motor.meter(i)); s += t; } return text(e, s); }
 F(jstring, estado)(JNIEnv *e, jclass) {

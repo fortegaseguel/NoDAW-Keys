@@ -39,8 +39,8 @@ const buf = await ev(() => [NoDAWHost.buffer(1), NoDAWHost.buffer(2000), NoDAWHo
 console.log((await ev(() => NoDAWHost.paths())).trim());
 for (const i of await ev(() => NoDAWHost.paths().split('\n').filter(Boolean).map(x => +x.split(';')[0]))) { await ev(`() => { NoDAWHost.path(${i}); NoDAWHost.midi(0x90, 60, 100); }`); await wait(500); const q = await peak(); ok(`vía ${i} suena`, q[17] > .005, q[17].toFixed(3)); await ev(() => NoDAWHost.silence()); }
 await ev(() => NoDAWHost.path(-1));
-const level = async g => { await ev(`() => { NoDAWHost.eq(0, ${g}); NoDAWHost.midi(0x90, 36, 100); }`); await wait(500); await peak(); const v = (await peak())[17]; await ev(() => NoDAWHost.silence()); await wait(200); return v; };
-const e0 = await level(0), e1 = await level(12); await ev(() => NoDAWHost.eq(0, 0)); ok('EQ refuerza los graves', e1 > e0 * 1.3, `${e0.toFixed(3)} → ${e1.toFixed(3)}`);
+const level = async g => { await ev(`() => { NoDAWHost.eq(0, 100, ${g}); NoDAWHost.midi(0x90, 36, 100); }`); await wait(500); await peak(); const v = (await peak())[17]; await ev(() => NoDAWHost.silence()); await wait(200); return v; };
+const e0 = await level(0), e1 = await level(12); await ev(() => NoDAWHost.eq(0, 100, 0)); ok('EQ refuerza los graves', e1 > e0 * 1.3, `${e0.toFixed(3)} → ${e1.toFixed(3)}`);
 ok('carga un SF2 propio', await ev(async () => { const m = await import('./nativo.js'), b = await (await fetch('prueba.sf2')).blob(); if (!await m.copyFile('fprueba', new File([b], 'x.sf2'))) return false; const l = m.loadSound('fprueba'); NoDAWHost.unload('fprueba'); NoDAWHost.fileDelete('fprueba'); return l.length === 5; }));
 ok('rechaza un archivo dañado', await ev(async () => { const m = await import('./nativo.js'); await m.copyFile('fmalo', new File(['nada'], 'x.sf2')); const l = m.loadSound('fmalo'); NoDAWHost.fileDelete('fmalo'); return l.length === 0; }));
 await ev(() => document.getElementById('bset').click()); await wait(500); photo('4-ajustes'); console.log('ajustes', await ev(() => ['bufv', 'bufr', 'lat', 'ver'].map(i => document.getElementById(i).textContent).join(' | ')));

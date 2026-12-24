@@ -60,18 +60,15 @@ private:
     std::array<size_t, 8> len{}, pos{}; std::array<float, 8> fb{}, lp{}; size_t pw = 0, preLen = 0;
 };
 
-/* EQ general de cuatro bandas, iguales a las de la versión web (app.js). Fórmulas RBJ. */
+/* EQ general paramétrico: bajo, medio y agudo, igual al de la versión web (app.js). Fórmulas RBJ. */
 class Ecualizador {
 public:
-    void start(float rate) {
-        static const float hz[] = {100, 250, 2500, 8000};
-        for (int i = 0; i < 4; i++) { const float w = 6.2831853f * hz[i] / rate; co[i] = std::cos(w); al[i] = std::sin(w) / (i == 0 || i == 3 ? 1.4142136f : 1.6f); coef(i); }
-        z = {};
-    }
-    void set(int i, float db) { want[i].store(std::min(12.f, std::max(-12.f, db))); }
+    void start(float rate) { sr = rate; for (int i = 0; i < 3; i++) { hz[i] = wantHz[i].load(); coef(i); } z = {}; }
+    void set(int i, float f, float db) { wantHz[i].store(std::min(16000.f, std::max(30.f, f))); want[i].store(std::min(12.f, std::max(-12.f, db))); }
     void process(float *L, float *R, int n) {
-        for (int i = 0; i < 4; i++) {
-            const float w = want[i].load(std::memory_order_relaxed);
+        for (int i = 0; i < 3; i++) {
+            const float w = want[i].load(std::memory_order_relaxed), f = wantHz[i].load(std::memory_order_relaxed);
+            if (hz[i] != f) { hz[i] = std::fabs(f - hz[i]) < 1.f ? f : hz[i] + (f - hz[i]) * .2f; coef(i); }
             if (g[i] != w) { g[i] = std::fabs(w - g[i]) < .05f ? w : g[i] + (w - g[i]) * .2f; coef(i); }   // sin saltos
             if (g[i] == 0) { z[i] = {}; continue; }
             const auto &c = k[i]; auto &s = z[i];
@@ -85,8 +82,8 @@ public:
     }
 private:
     void coef(int i) {
-        const float A = std::pow(10.f, g[i] / 40.f), c = co[i], a = al[i]; float b0, b1, b2, a0, a1, a2;
-        if (i == 1 || i == 2) { b0 = 1 + a * A; b1 = -2 * c; b2 = 1 - a * A; a0 = 1 + a / A; a1 = -2 * c; a2 = 1 - a / A; }
+        const float A = std::pow(10.f, g[i] / 40.f), w = 6.2831853f * hz[i] / sr, c = std::cos(w), a = std::sin(w) / (i == 1 ? 1.6f : 1.4142136f); float b0, b1, b2, a0, a1, a2;
+        if (i == 1) { b0 = 1 + a * A; b1 = -2 * c; b2 = 1 - a * A; a0 = 1 + a / A; a1 = -2 * c; a2 = 1 - a / A; }
         else {
             const float q = 2 * std::sqrt(A) * a, s = i ? -1.f : 1.f;   // s: repisa grave o aguda
             b0 = A * ((A + 1) - s * (A - 1) * c + q); b1 = s * 2 * A * ((A - 1) - s * (A + 1) * c); b2 = A * ((A + 1) - s * (A - 1) * c - q);
@@ -94,8 +91,8 @@ private:
         }
         k[i] = {b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
     }
-    std::array<std::atomic<float>, 4> want{}; std::array<float, 4> g{}, co{}, al{};
-    std::array<std::array<float, 5>, 4> k{}; std::array<std::array<float, 4>, 4> z{};
+    std::array<std::atomic<float>, 3> want{}, wantHz{100.f, 1000.f, 8000.f}; std::array<float, 3> g{}, hz{}; float sr = 48000;
+    std::array<std::array<float, 5>, 3> k{}; std::array<std::array<float, 4>, 3> z{};
 };
 
 /* Limitador sin retardo: baja el nivel solo cuando el pico supera el techo. Igual a limitador.js. */
@@ -247,7 +244,7 @@ public:
     void gain(int c, float g) { want[c].store(g); }
     void reverbGain(float g) { wantRev.store(g); }
     void master(float g) { wantOut.store(g); }
-    void equalizer(int i, float db) { eq.set(i, db); }
+    void equalizer(int i, float hz, float db) { eq.set(i, hz, db); }
     void room(int r) { reverb.set(r); }
 
     /* Genera audio estéreo intercalado. Corre en el hilo de audio: sin memoria nueva ni esperas. */

@@ -29,7 +29,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false });
 const none = () => ({ snd: null, want: '', pos: 0, mute: false });   // canal vacío
 const scene = (name, ch, rev = { pos: .6, mute: false }, vol = { pos: .8, mute: false }) => ({ id: uid(), name, ch, rev: { ...rev }, vol: { ...vol } });
-const ROOMS = [['Sala', .9, .4], ['Salón', 2.2, .3], ['Catedral', 4.5, .22]];   // nombre, duración en segundos, brillo
+const ROOMS = [['Room', .9, .4], ['Hall', 2.2, .3], ['Cathedral', 4.5, .22]];   // nombre, duración en segundos, brillo
 const factory = () => [
   scene('Piano y cuerdas', [chan('Piano', .8), chan('Cuerdas', .55), chan('Pad'), chan('Campanas'), chan('Organo')]),
   scene('Pad y campanas', [chan('Pad', .8), chan('Campanas', .6), chan('Cuerdas'), chan('Piano'), chan('Organo')]),
@@ -302,7 +302,7 @@ async function boot() {
     await c.audioWorklet.addModule('limitador.js?v=1');
     const pre = new GainNode(c, { gain: 0 }), lim = new AudioWorkletNode(c, 'limitador', { outputChannelCount: [2] });
     synth.connect(pre);
-    eqs = EQ.map(([, , type, f, Q]) => new BiquadFilterNode(c, { type, frequency: f, Q, gain: 0 }));
+    eqs = EQ.map(([, type], i) => new BiquadFilterNode(c, { type, frequency: S.eq[i][0], Q: EQQ, gain: 0 }));
     const post = eqs.reduce((a, n) => a.connect(n), pre); setEq(); post.connect(lim); lim.connect(c.destination);
     out1 = pre; master.an = meter(c); lim.connect(master.an);
     bus = new GainNode(c);
@@ -339,24 +339,57 @@ function repair(l) {                       // sonido perdido: deja el canal vac�
 }
 
 /* ---------- EQ general ---------- */
-/* Cuatro bandas sobre toda la salida, después de la reverb. El motor nativo usa las mismas (motor.h). */
-const EQ = [['Graves', '100 Hz', 'lowshelf', 100, 1], ['Cuerpo', '250 Hz', 'peaking', 250, .8], ['Presencia', '2,5 kHz', 'peaking', 2500, .8], ['Brillo', '8 kHz', 'highshelf', 8000, 1]];
-const CURVES = [['Plano', [0, 0, 0, 0]], ['Más cuerpo', [5, 3, 0, 0]], ['Más power', [7, 2, 3, 2]], ['Más brillo', [0, 0, 2, 5]]];
-if (!Array.isArray(S.eq) || S.eq.length !== 4) S.eq = [0, 0, 0, 0];
+/* Paramétrico de tres puntos sobre toda la salida, después de la reverb. El motor nativo usa el mismo (motor.h). */
+const EQ = [['Bajo', 'lowshelf', 40, 500], ['Medio', 'peaking', 150, 6000], ['Agudo', 'highshelf', 2000, 14000]];   // nombre, tipo, rango en Hz
+const EQQ = .8, EQC = ['#ff6a5c', '#ffd24d', '#6db8ff'];
+const CURVES = [['Plano', [[100, 0], [1000, 0], [8000, 0]]], ['Más cuerpo', [[120, 5], [300, 3], [8000, 0]]], ['Más power', [[100, 7], [2500, 3], [8000, 3]]], ['Más brillo', [[100, 0], [2500, 2], [8000, 5]]]];
+if (S.eq?.length === 4 && typeof S.eq[0] === 'number') {   // EQ de cuatro bandas de la versión anterior
+  const [lo, body, pres, hi] = S.eq, mid = Math.abs(pres) > Math.abs(body) ? [2500, pres] : [250, body];
+  S.eq = [[100, lo], mid, [8000, hi]];
+}
+if (S.eq?.length !== 3) S.eq = CURVES[0][1].map(x => [...x]);
 S.eqOn ??= true;
 S.level ??= 0;                             // nivel general en dB, aparte del volumen de cada preset
 const BASE = 2.2;                          // con 0 dB, un acorde llega cerca del techo del limitador
-function setEq() { EQ.forEach((_, i) => { const g = S.eqOn ? S.eq[i] : 0; if (native) host.eq(i, g); else if (eqs[i]) eqs[i].gain.setTargetAtTime(g, ctx.currentTime, .02); }); }
-function eqChanged() { if (synth) setEq(); save(); drawEq(); }
+function setEq() {
+  S.eq.forEach(([f, v], i) => {
+    const g = S.eqOn ? v : 0;
+    if (native) host.eq(i, f, g); else if (eqs[i]) { eqs[i].gain.setTargetAtTime(g, ctx.currentTime, .02); eqs[i].frequency.setTargetAtTime(f, ctx.currentTime, .02); }
+  });
+}
+function eqChanged() { if (synth) setEq(); drawEq(); }
+/* Ganancia en dB de una banda a la frecuencia f (fórmulas RBJ) */
+function bandDb(i, f) {
+  const [f0, g] = S.eq[i]; if (!g) return 0;
+  const A = 10 ** (g / 40), w0 = 2 * Math.PI * f0 / 48000, c = Math.cos(w0), al = Math.sin(w0) / (i === 1 ? 2 * EQQ : Math.SQRT2);
+  let b, a;
+  if (i === 1) { b = [1 + al * A, -2 * c, 1 - al * A]; a = [1 + al / A, -2 * c, 1 - al / A]; }
+  else {
+    const q = 2 * Math.sqrt(A) * al, s = i ? -1 : 1;
+    b = [A * (A + 1 - s * (A - 1) * c + q), s * 2 * A * (A - 1 - s * (A + 1) * c), A * (A + 1 - s * (A - 1) * c - q)];
+    a = [A + 1 + s * (A - 1) * c + q, -s * 2 * (A - 1 + s * (A + 1) * c), A + 1 + s * (A - 1) * c - q];
+  }
+  const w = 2 * Math.PI * f / 48000, mag = ([x, y, z]) => (x + y * Math.cos(w) + z * Math.cos(2 * w)) ** 2 + (y * Math.sin(w) + z * Math.sin(2 * w)) ** 2;
+  return 10 * Math.log10(mag(b) / mag(a));
+}
+const EQLO = 30, EQHI = 18000, EQDB = 15;  // límites del gráfico
+const eqX = f => Math.log(f / EQLO) / Math.log(EQHI / EQLO) * 100, eqY = g => 50 - g / EQDB * 50;
+const hzText = f => f < 1000 ? `${Math.round(f)} Hz` : `${(f / 1000).toFixed(1).replace('.0', '').replace('.', ',')} kHz`;
+const dbText = g => (g > 0 ? '+' : g < 0 ? '−' : '') + String(Math.abs(g)).replace('.', ',') + ' dB';
 function drawEq() {
-  const flat = S.eq.every(g => !g);
+  const flat = S.eq.every(x => !x[1]);
   $('beq').setAttribute('aria-pressed', S.eqOn && !flat);
   $('eqon').setAttribute('aria-pressed', S.eqOn); $('eqon').textContent = S.eqOn ? 'Activado' : 'Apagado';
-  [...$('eqb').children, $('lvl')].forEach((r, i) => {
-    const g = S.eq[i] ?? S.level, t = (g > 0 ? '+' : g < 0 ? '−' : '') + String(Math.abs(g)).replace('.', ',') + ' dB', n = r.querySelector('input');
-    n.value = g; n.setAttribute('aria-valuetext', t); r.querySelector('output').textContent = t;
+  $('eqg').classList.toggle('byp', !S.eqOn);
+  let d = '';
+  for (let k = 0; k <= 100; k++) { const f = EQLO * (EQHI / EQLO) ** (k / 100); d += `${k ? 'L' : 'M'}${k} ${Math.max(0, Math.min(100, eqY(bandDb(0, f) + bandDb(1, f) + bandDb(2, f)))).toFixed(2)}`; }
+  $('eqline').setAttribute('d', d); $('eqfill').setAttribute('d', d + 'L100 50L0 50Z');
+  S.eq.forEach(([f, g], i) => {
+    const h = $('eqg').querySelectorAll('.pt')[i], t = `${hzText(f)}, ${dbText(g)}`;
+    h.style.left = eqX(f) + '%'; h.style.top = eqY(g) + '%'; h.setAttribute('aria-valuenow', g); h.setAttribute('aria-valuetext', t);
+    $('eqr').children[i].querySelector('span').textContent = `${hzText(f)}  ${dbText(g)}`;
   });
-  $('eqb').classList.toggle('byp', !S.eqOn);
+  $('lvl').querySelector('input').value = S.level; $('lvl').querySelector('output').textContent = dbText(S.level);
   [...$('eqp').children].forEach((b, k) => b.setAttribute('aria-pressed', CURVES[k][1].join() === S.eq.join()));
 }
 
@@ -566,14 +599,38 @@ function paint(s) {
   s.fd.setAttribute('aria-valuenow', Math.round(s.pos * 100)); s.fd.setAttribute('aria-valuetext', t);
   s.fd.setAttribute('aria-label', s.master ? 'Volumen del preset' : 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
 }
-EQ.forEach(([name, hz], i) => {
-  const r = el('label', '', $('eqb')), t = el('span', '', r); t.textContent = name; el('small', '', t).textContent = hz;
-  const n = el('input', '', r); Object.assign(n, { type: 'range', min: -12, max: 12, step: .5 }); el('output', '', r);
-  n.oninput = () => { const v = +n.value; S.eq[i] = Math.abs(v) < 1 ? 0 : v; S.eqOn = true; eqChanged(); };
+/* Puntos del EQ: a los lados cambia la frecuencia, arriba y abajo la ganancia. Dos toques lo dejan en 0. */
+EQ.forEach(([name, , lo, hi], i) => {
+  const h = el('div', 'pt', $('eqg')), r = el('p', '', $('eqr')); h.textContent = name[0];
+  for (const x of [h, r]) x.style.setProperty('--c', EQC[i]);
+  el('b', '', r).textContent = name; el('span', '', r);
+  Object.entries({ role: 'slider', tabindex: 0, 'aria-label': name, 'aria-valuemin': -12, 'aria-valuemax': 12 }).forEach(x => h.setAttribute(...x));
+  const put = (f, g) => {
+    f = Math.min(hi, Math.max(lo, f)); g = Math.min(12, Math.max(-12, g));
+    S.eq[i] = [f < 1000 ? Math.round(f / 5) * 5 : Math.round(f / 100) * 100, Math.abs(g) < .7 ? 0 : Math.round(g * 2) / 2];
+    S.eqOn = true; eqChanged();
+  };
+  let drag = null, tap = 0;
+  h.onpointerdown = e => { e.preventDefault(); h.focus({ preventScroll: true }); h.setPointerCapture(e.pointerId); const b = $('eqg').getBoundingClientRect(); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, f: S.eq[i][0], g: S.eq[i][1], b, moved: false }; };
+  h.onpointermove = e => {
+    if (drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 4) drag.moved = true;
+    if (drag.moved) put(drag.f * (EQHI / EQLO) ** (dx / drag.b.width), drag.g - dy / drag.b.height * 2 * EQDB);
+  };
+  h.onpointerup = h.onpointercancel = e => {
+    if (drag?.id !== e.pointerId) return;
+    if (!drag.moved && e.type === 'pointerup') { if (e.timeStamp - tap < 350) { put(S.eq[i][0], 0); tap = 0; } else tap = e.timeStamp; }
+    drag = null; save();
+  };
+  h.onkeydown = e => {
+    const [f, g] = S.eq[i], k = { ArrowUp: [f, g + 1], ArrowDown: [f, g - 1], ArrowRight: [f * 1.1 + 3, g], ArrowLeft: [f / 1.1 - 3, g] }[e.key];
+    if (k) { e.preventDefault(); put(...k); save(); }
+  };
 });
-CURVES.forEach(([t, g]) => { const b = el('button', '', $('eqp')); b.textContent = t; b.onclick = () => { S.eq = [...g]; S.eqOn = true; eqChanged(); }; });
+CURVES.forEach(([t, g]) => { const b = el('button', '', $('eqp')); b.textContent = t; b.onclick = () => { S.eq = g.map(x => [...x]); S.eqOn = true; eqChanged(); save(); }; });
 $('lvl').querySelector('input').oninput = e => { S.level = +e.target.value; save(); drawEq(); };
-$('eqon').onclick = () => { S.eqOn = !S.eqOn; eqChanged(); };
+$('eqon').onclick = () => { S.eqOn = !S.eqOn; eqChanged(); save(); };
 drawEq();
 const names = () => { layers.forEach(l => { l.nm.textContent = l.snd ? label(l.inst?.name || l.want) : '+ Sonido'; paint(l); }); head(); };
 

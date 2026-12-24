@@ -1,4 +1,4 @@
-**Novedades de la 0.1.2:** suena 12 dB más fuerte, con un limitador que evita la distorsión, EQ general de cuatro bandas (botón EQ bajo Volumen), una sola lista de sonidos con el botón **Subir sonido** a la vista, al cambiar de preset lo anterior se desvanece en unos 2 segundos, y al subir un fader entra el acorde que tengas apretado.
+**Novedades de la 0.1.3:** el EQ general ahora es un paramétrico de tres puntos (Bajo, Medio y Agudo) que se arrastran sobre la curva. La reverb usa los nombres Room, Hall y Cathedral.
 
 Misma pantalla que la versión web, con el sonido y el MIDI manejados directo por Android para bajar la latencia.
 

@@ -54,7 +54,7 @@ final class Puente {
     @JavascriptInterface public void gain(int c, double g) { Motor.nivel(c, (float) g); }
     @JavascriptInterface public void reverb(double g) { Motor.reverb((float) g); }
     @JavascriptInterface public void out(double g) { Motor.general((float) g); }
-    @JavascriptInterface public void eq(int i, double db) { Motor.ecualizar(i, (float) db); }
+    @JavascriptInterface public void eq(int i, double hz, double db) { Motor.ecualizar(i, (float) hz, (float) db); }
     @JavascriptInterface public void room(int k) { Motor.sala(k); }
     @JavascriptInterface public String meters() { return Motor.medidores(); }
     @JavascriptInterface public String status() { return Motor.estado(); }

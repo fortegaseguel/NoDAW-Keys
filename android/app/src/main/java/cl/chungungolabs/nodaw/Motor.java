@@ -22,7 +22,7 @@ final class Motor {
     static native void nivel(int canal, float g);
     static native void reverb(float g);
     static native void sala(int tipo);
-    static native void ecualizar(int banda, float db);
+    static native void ecualizar(int banda, float hz, float db);
     static native void general(float g);
     static native String medidores();
     static native String estado();

@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=14">
+<link rel="stylesheet" href="estilo.css?v=15">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
   <div id="left"><button id="bcur" title="Abrir presets"><b id="num">00</b><span id="cname"></span><small id="dev" class="off">Sin teclado</small></button>
@@ -45,7 +45,8 @@
 <dialog id="deq" aria-labelledby="eqt">
   <div id="eqtop"><div><h2 id="eqt">EQ general</h2><p class="dim">Vale para todos los presets.</p></div><button id="eqon"></button><button class="pri" data-close>Listo</button></div>
   <div class="row" id="eqp"></div>
-  <div id="eqb"></div>
+  <div id="eqg"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="gr" d="M0 50H100M0 10H100M0 30H100M0 70H100M0 90H100M18.820 0V100M54.815 0V100M90.810 0V100"/><path id="eqfill"/><path id="eqline"/></svg><i style="left:18.820%">100</i><i style="left:54.815%">1k</i><i style="left:90.810%">10k</i></div>
+  <div id="eqr"></div>
   <label id="lvl"><span>Nivel <small>general</small></span><input type="range" min="-12" max="12" step="1"><output></output></label>
 </dialog>
 
@@ -99,4 +100,4 @@
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. <span id="ver">Motor: </span><a id="eng" href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=17"></script></body></html>
+<script type="module" src="app.js?v=18"></script></body></html>
