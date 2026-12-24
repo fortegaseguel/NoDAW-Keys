@@ -26,7 +26,7 @@ El fader **Volumen** es el de cada preset: sirve para emparejar de oído los pre
 
 La reverb tiene su propio fader junto al volumen. Toca su nombre para elegir sala, salón o catedral.
 
-Doble toque en un fader lo deja en 0 dB. En **Ajustes** están la cantidad de canales, la velocidad del audio y la prueba de exigencia.
+Doble toque en un fader lo deja en 0 dB. En **Ajustes** están la cantidad de canales, la latencia (tamaño del buffer) y la prueba de exigencia.
 
 Tus sonidos se guardan solo en el dispositivo. No funciona en iPhone ni iPad.
 

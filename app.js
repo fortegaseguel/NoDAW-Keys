@@ -1,7 +1,7 @@
 import { WorkletSynthesizer } from './spessasynth_lib.js';
 
 const $ = id => document.getElementById(id);
-const MODES = [['Mínima', 0], ['Normal', 'interactive'], ['Estable', 0.04]];
+const BLOCK = 128, MAXBUF = 2048;  // el buffer se ajusta en bloques de 128 muestras
 const BANKS = 112;               // espacio de bancos MIDI que se reparten los SF2 cargados
 // Tres grupos de canales: al cambiar de preset, las notas sostenidas terminan en el grupo anterior.
 // Se salta el canal 10 (índice 9), reservado a percusión.
@@ -39,7 +39,7 @@ const factory = () => [
 let S = null, old = null;
 try { S = JSON.parse(localStorage.nodaw2 || 'null'); old = JSON.parse(localStorage.nodaw || 'null'); } catch { /* sin guardado */ }
 if (!S?.scenes?.length) {
-  S = { mode: old?.mode ?? 1, nch: old?.nch ?? 4, master: old?.master ?? .8, scenes: factory() };
+  S = { mode: old?.mode, nch: old?.nch ?? 4, master: old?.master ?? .8, scenes: factory() };
   // Conserva la mezcla armada en la versión anterior como primer preset
   if (old?.ch) S.scenes.unshift(scene('Mi mezcla', old.ch.map((c, i) => ({ ...chan(c.want || BUILTIN[i], c.pos ?? 0), mute: !!c.mute, pad: !!c.pad }))));
   S.quick = S.scenes.slice(0, 4).map(x => x.id); S.cur = S.scenes[0].id;
@@ -61,11 +61,12 @@ const master = { c: '#fff', ...cur().vol, master: true };
 const rev = { c: '#ff9fd0', ...cur().rev, fx: true };
 const strips = [...layers, rev, master];
 let room = S.room ?? 1;
-let mode = S.mode, nch = S.nch === 5 ? 5 : 4;
+// Buffer de audio en muestras; null = automático. Convierte los tres niveles de la versión anterior.
+let bsize = S.buf !== undefined ? S.buf : ({ 0: 128, 2: 1920 })[S.mode] ?? null, applied = bsize, nch = S.nch === 5 ? 5 : 4;
 let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, had = 0, last = 'sin hacer', editing = null;
 let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan
 const held = new Map(), sus = new Map(), ctl = {}; let pedal = 0, bend = 8192;
-const save = () => { S.mode = mode; S.nch = nch; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
+const save = () => { S.buf = bsize; S.nch = nch; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
 let sayT = 0;
 const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; clearTimeout(sayT); if (t && !err) sayT = setTimeout(() => say(''), 3500); };
 
@@ -139,7 +140,7 @@ function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscu
 function setRoom(k) { room = k; if (ctx && revOut) { bus.disconnect(); conv?.disconnect(); conv = new ConvolverNode(ctx, { buffer: impulse(ctx, ROOMS[k]) }); conv.connect(revOut); revOn = false; } save(); }
 function rampRev() {                       // con el fader en cero, la reverb se desconecta y no gasta
   const g = rev.mute ? 0 : toGain(rev.pos), now = performance.now();
-  revOut.gain.setTargetAtTime(g * 1.6, ctx.currentTime, .02);
+  if (revOut.last !== g) { revOut.last = g; revOut.gain.setTargetAtTime(g * 1.6, ctx.currentTime, .02); }
   if (g) { revT = now; if (!revOn) { bus.connect(conv); revOn = true; } } else if (revOn && now - revT > 300) { bus.disconnect(); revOn = false; }
 }
 
@@ -216,17 +217,20 @@ function ramps() {               // suaviza los movimientos y duerme al llegar a
   }
   if (synth) for (const [g, t] of tails) if (performance.now() - t > 600 && GROUPS[g].every(c => !synth.midiChannels[c].voiceCount)) tails.delete(g);
   if (revOut && !busy) rampRev();
-  if (out1) out1.gain.setTargetAtTime(master.mute ? 0 : .55, ctx.currentTime, .015);
+  const o = master.mute ? 0 : .55;
+  if (out1 && out1.last !== o) { out1.last = o; out1.gain.setTargetAtTime(o, ctx.currentTime, .015); }
 }
 
+let ctxRate = 0;
 async function boot() {
   if (busy) return;
-  busy = true; stress++; $('on').disabled = true; $('smsg').textContent = 'Cargando sonidos…';
+  busy = true; applied = bsize; stress++; $('on').disabled = true; $('smsg').textContent = 'Cargando sonidos…';
   modeButtons();
   try {
     if (!isSecureContext || !window.AudioWorkletNode) throw new Error('Abre esta página por HTTPS en Chrome.');
     if (ctx) { synth?.destroy(); await ctx.close(); ctx = synth = out1 = revOut = null; pool.clear(); tails.clear(); grp = 0; }
-    const c = ctx = new AudioContext({ latencyHint: MODES[mode][1] });
+    const c = ctx = new AudioContext({ latencyHint: bsize ? bsize / (ctxRate || 48000) : 'interactive' });
+    ctxRate = c.sampleRate;
     await c.resume();
     await c.audioWorklet.addModule('spessasynth_processor.min.js');
     synth = new WorkletSynthesizer(c);
@@ -260,6 +264,7 @@ async function boot() {
     await connect();
   } catch (e) { $('start').hidden = false; $('smsg').textContent = 'No se pudo encender: ' + e.message; }
   busy = false; $('on').disabled = false; modeButtons();
+  if (ctx && synth && applied !== bsize) boot();     // se movió el control mientras reiniciaba
 }
 const meter = c => new AnalyserNode(c, { fftSize: 1024 });
 function repair(l) {                       // sonido perdido: deja el canal vacío y avisa
@@ -587,13 +592,16 @@ function swapCh(i, j) {
 layers.forEach(l => { l.el.dataset.ch = l.i; draggable(l.nm.parentNode, '.ch[data-ch]', o => { if (o && +o.dataset.ch !== l.i) swapCh(l.i, +o.dataset.ch); }); });
 
 const buf = new Float32Array(1024);
+let odd = false;
 function frame() {
   ramps();
+  odd = !odd;
+  if (odd) return void requestAnimationFrame(frame);
   for (const s of strips) {
     let pk = 0;
     if (s.an && (s.master || s.fx || s.awake)) { s.an.getFloatTimeDomainData(buf); for (const v of buf) { const a = v < 0 ? -v : v; if (a > pk) pk = a; } }
     if (!s.master) pk /= volume() || 1;     // el medidor del canal muestra su nivel antes del master
-    s.lv = Math.max(pk, s.lv * .88);
+    s.lv = Math.max(pk, s.lv * .77);
     const h = s.lv < .001 ? 0 : Math.min(1, 1 + 20 * Math.log10(s.lv) / 54), q = Math.round((1 - Math.max(0, h)) * 100);
     if (q !== s.q) { s.q = q; s.bar.style.clipPath = `inset(${q}% 0 0)`; }
   }
@@ -689,13 +697,26 @@ setInterval(() => {
   $('voc').textContent = synth ? synth.voiceCount : 0;
   $('cut').textContent = c == null ? 'De oído' : Math.max(0, c - cut0);
 }, 250);
+/* Control de buffer, como en un driver ASIO: menos muestras responde antes, más muestras evita crujidos */
+const realBuf = () => ctx ? Math.round((ctx.baseLatency || 0) * ctx.sampleRate) : 0;
+const msOf = n => (n / (ctxRate || 48000) * 1000).toFixed(1).replace('.', ',') + ' ms';
 function modeButtons() {
-  $('modes').replaceChildren(...MODES.map(([t], i) => {
-    const b = document.createElement('button'); b.textContent = t; b.disabled = busy; b.setAttribute('aria-pressed', i === mode);
-    b.onclick = () => { if (busy || i === mode) return; mode = i; save(); if (ctx) boot(); else modeButtons(); };
-    return b;
-  }));
+  const real = realBuf(), n = bsize ?? Math.min(MAXBUF, Math.max(BLOCK, Math.round((real || 512) / BLOCK) * BLOCK));
+  $('buf').value = n;
+  $('bufv').textContent = bsize ? `${n} muestras · ${msOf(n)}` : 'Automático';
+  $('bufr').textContent = busy && ctx ? 'Reiniciando el audio…' : real ? `El equipo está usando ${real} muestras (${msOf(real)}).` : '';
+  $('bauto').setAttribute('aria-pressed', !bsize);
 }
+let bufT = 0;
+function setBuf(n, wait) {
+  bsize = n && Math.min(MAXBUF, Math.max(BLOCK, n)); save(); modeButtons();
+  clearTimeout(bufT); bufT = setTimeout(() => { if (ctx && bsize !== applied) boot(); }, wait);
+}
+$('buf').min = $('buf').step = BLOCK; $('buf').max = MAXBUF;
+$('buf').oninput = e => setBuf(+e.target.value, 600);
+$('bdn').onclick = () => setBuf(+$('buf').value - BLOCK, 600);
+$('bup').onclick = () => setBuf(+$('buf').value + BLOCK, 600);
+$('bauto').onclick = () => setBuf(null, 0);
 modeButtons();
 function channels() {
   $('mix').style.setProperty('--n', nch);
@@ -733,7 +754,7 @@ $('load').onclick = async () => {
 function report() {
   const w = median(waits), o = outMs();
   $('out').hidden = false;
-  return $('out').value = ['NODAW KEYS: PRUEBA DE LATENCIA', 'Modo: ' + MODES[mode][0], 'Salida estimada: ' + (o ? o.toFixed(1) + ' ms' : 'sin dato'),
+  return $('out').value = ['NODAW KEYS: PRUEBA DE LATENCIA', 'Buffer: ' + (bsize ? bsize + ' muestras' : 'automático') + `, real ${realBuf()}`, 'Salida estimada: ' + (o ? o.toFixed(1) + ' ms' : 'sin dato'),
     'Espera MIDI: ' + (w == null ? 'sin dato' : w.toFixed(1) + ' ms'), 'Audio: ' + (ctx ? ctx.sampleRate + ' Hz' : 'apagado'),
     'Exigencia: ' + last, 'Teclado: ' + $('dev').textContent, 'Navegador: ' + navigator.userAgent].join('\n');
 }
@@ -741,7 +762,7 @@ $('copy').onclick = async () => { const t = report(); try { await navigator.clip
 // Pantalla completa y horizontal, aunque el giro automático esté apagado (Chrome en Android)
 const wide = async () => { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } catch { /* opcional */ } };
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
-$('bset').onclick = () => { library(); $('dset').showModal(); };
+$('bset').onclick = () => { library(); modeButtons(); $('dset').showModal(); };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
 $('panic').onclick = panic;
 
