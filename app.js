@@ -2,7 +2,11 @@ import { WorkletSynthesizer } from './spessasynth_lib.js';
 
 const $ = id => document.getElementById(id);
 const MODES = [['Mínima', 0], ['Normal', 'interactive'], ['Estable', 0.04]];
-const STEP = 24;                 // separación de bancos entre canales: evita choques entre SF2
+const BANKS = 112;               // espacio de bancos MIDI que se reparten los SF2 cargados
+// Tres grupos de canales: al cambiar de preset, las notas sostenidas terminan en el grupo anterior.
+// Se salta el canal 10 (índice 9), reservado a percusión.
+const GROUPS = [[0, 1, 2, 3, 4], [10, 11, 12, 13, 14], [5, 6, 7, 8, 15]];
+const label = t => t === 'Organo' ? 'Órgano' : t;
 const NAMES = ['Do','Do#','Re','Re#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
 const COLORS = ['#ff6a5c', '#ffc857', '#74dcc4', '#6db8ff', '#c79bff'];
 const BUILTIN = ['Piano', 'Cuerdas', 'Pad', 'Campanas', 'Organo'];
@@ -18,58 +22,175 @@ const toGain = p => p <= 0 ? 0 : 10 ** (toDb(p) / 20);
 const ZERO = .8;
 
 /* ---------- Estado ---------- */
-let saved = {};
-try { saved = JSON.parse(localStorage.nodaw || '{}'); } catch { /* sin guardado */ }
-const layers = COLORS.map((c, i) => {
-  const s = saved.ch?.[i] || {};
-  return { i, c, pos: s.pos ?? (i ? 0 : ZERO), mute: !!s.mute, pad: s.pad ?? (i === 1 || i === 2), want: s.want ?? BUILTIN[i], file: null, presets: [], pick: 0, g: 0, awake: false };
-});
-const master = { c: '#fff', pos: saved.master ?? ZERO, mute: false, master: true };
-const strips = [...layers, master];
-let mode = saved.mode ?? 1, nch = saved.nch === 5 ? 5 : 4;
-let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, had = 0, last = 'sin hacer', editing = null;
-const held = new Map(); let pedal = 0; const sus = new Map();
-const save = () => { try { localStorage.nodaw = JSON.stringify({ mode, nch, master: master.pos, ch: layers.map(({ pos, mute, pad, want }) => ({ pos, mute, pad, want })) }); } catch { /* sin guardado */ } };
-const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const isPad = w => w === 'Cuerdas' || w === 'Pad';
+const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false, pad: isPad(want), send: isPad(want) ? 1 : .6 });
+const scene = (name, ch, rev = { pos: .6, mute: false }) => ({ id: uid(), name, ch, rev: { ...rev } });
+const ROOMS = [['Sala', .9, .4], ['Salón', 2.2, .3], ['Catedral', 4.5, .22]];   // nombre, duración en segundos, brillo
+const factory = () => [
+  scene('Piano y cuerdas', [chan('Piano', .8), chan('Cuerdas', .55), chan('Pad'), chan('Campanas'), chan('Organo')]),
+  scene('Pad y campanas', [chan('Pad', .8), chan('Campanas', .6), chan('Cuerdas'), chan('Piano'), chan('Organo')]),
+  scene('Órgano', [chan('Organo', .8), chan('Cuerdas'), chan('Pad'), chan('Campanas'), chan('Piano')]),
+  scene('Capas completas', [chan('Piano', .8), chan('Cuerdas', .62), chan('Pad', .62), chan('Campanas', .45), chan('Organo')]),
+];
+let S = null, old = null;
+try { S = JSON.parse(localStorage.nodaw2 || 'null'); old = JSON.parse(localStorage.nodaw || 'null'); } catch { /* sin guardado */ }
+if (!S?.scenes?.length) {
+  S = { mode: old?.mode ?? 1, nch: old?.nch ?? 4, master: old?.master ?? .8, scenes: factory() };
+  // Conserva la mezcla armada en la versión anterior como primer preset
+  if (old?.ch) S.scenes.unshift(scene('Mi mezcla', old.ch.map((c, i) => ({ ...chan(c.want || BUILTIN[i], c.pos ?? 0), mute: !!c.mute, pad: !!c.pad }))));
+  S.quick = S.scenes.slice(0, 4).map(x => x.id); S.cur = S.scenes[0].id;
+} else old = null;
+S.scenes.forEach(x => { x.rev ??= { pos: .6, mute: false }; });
+const byId = id => S.scenes.find(x => x.id === id);
+const cur = () => byId(S.cur) || S.scenes[0];
+const num = sc => String(S.scenes.indexOf(sc) + 1).padStart(2, '0');
 
-/* Archivos SF2 del usuario, guardados en el dispositivo */
-const db = new Promise(r => { try { const q = indexedDB.open('nodaw', 1); q.onupgradeneeded = () => q.result.createObjectStore('sf'); q.onsuccess = () => r(q.result); q.onerror = () => r(null); } catch { r(null); } });
-const idb = async (m, fn) => { const d = await db; if (!d) return null; return new Promise((r, x) => { const t = d.transaction('sf', m), q = fn(t.objectStore('sf')); t.oncomplete = () => r(q.result); t.onabort = t.onerror = () => x(t.error); }); };
+const layers = COLORS.map((c, i) => ({ i, c, ...cur().ch[i], inst: null, g: 0, awake: false }));
+const master = { c: '#fff', pos: S.master, mute: false, master: true };
+const rev = { c: '#ff9fd0', ...cur().rev, fx: true };
+const strips = [...layers, rev, master];
+let room = S.room ?? 1;
+let mode = S.mode, nch = S.nch === 5 ? 5 : 4;
+let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, had = 0, last = 'sin hacer', editing = null;
+let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan
+const held = new Map(), sus = new Map(), ctl = {}; let pedal = 0, bend = 8192;
+const save = () => { S.mode = mode; S.nch = nch; S.master = master.pos; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
+let sayT = 0;
+const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; clearTimeout(sayT); if (t && !err) sayT = setTimeout(() => say(''), 3500); };
+
+/* ---------- Sonidos del usuario, guardados en el dispositivo ---------- */
+const db = new Promise(r => { try {
+  const q = indexedDB.open('nodaw', 2);
+  q.onupgradeneeded = () => { for (const n of ['sf', 'files']) if (!q.result.objectStoreNames.contains(n)) q.result.createObjectStore(n); };
+  q.onsuccess = () => r(q.result); q.onerror = q.onblocked = () => r(null);
+} catch { r(null); } });
+const idb = async (store, m, fn) => { const d = await db; if (!d) throw new Error('Sin almacenamiento'); return new Promise((r, x) => { const t = d.transaction(store, m), q = fn(t.objectStore(store)); t.oncomplete = () => r(q.result); t.onabort = t.onerror = () => x(t.error); }); };
+const files = new Map();                   // id -> { name, file }
+async function loadLibrary() {
+  if (files.size) return;
+  try {
+    const [k, v] = [await idb('files', 'readonly', s => s.getAllKeys()), await idb('files', 'readonly', s => s.getAll())];
+    k.forEach((id, i) => files.set(id, v[i]));
+    if (old?.ch) for (let i = 0; i < 5; i++) {       // sonidos de la versión anterior
+      const f = await idb('sf', 'readonly', s => s.get(i));
+      if (f) { const id = await addFile(f); S.scenes[0].ch[i].snd = id; if (S.cur === S.scenes[0].id) layers[i].snd = id; }
+    }
+    old = null; save();
+  } catch { /* sin almacenamiento: solo sonidos incluidos */ }
+}
+async function addFile(file) {
+  for (const [id, f] of files) if (f.name === file.name && f.file.size === file.size) return id;
+  const id = 'f' + uid(), rec = { name: file.name, file };
+  files.set(id, rec);
+  try { await idb('files', 'readwrite', s => s.put(rec, id)); rec.kept = true; navigator.storage?.persist?.(); } catch { rec.kept = false; }
+  return id;
+}
+/* Lee solo los encabezados del SF2: valida el archivo y dice cuántos bancos ocupa */
+async function bankSpan(blob) {
+  const rd = async (a, n) => new DataView(await blob.slice(a, a + n).arrayBuffer());
+  const tag = (d, o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3));
+  const h = blob.size > 12 ? await rd(0, 12) : null;
+  if (!h || tag(h, 0) !== 'RIFF' || tag(h, 8) !== 'sfbk') throw new Error('No es un SF2 o SF3.');
+  for (let p = 12; p + 12 <= blob.size;) {
+    const c = await rd(p, 12), size = c.getUint32(4, true);
+    if (tag(c, 0) === 'LIST' && tag(c, 8) === 'pdta') {
+      const d = await rd(p + 12, size - 4);
+      for (let q = 0; q + 8 <= d.byteLength;) {
+        const n = d.getUint32(q + 4, true);
+        if (tag(d, q) === 'phdr') {
+          let m = -1;
+          for (let i = 0; i < n / 38 - 1; i++) { const b = d.getUint16(q + 8 + i * 38 + 22, true); if (b < BANKS && b > m) m = b; }
+          if (m < 0) throw new Error('No trae instrumentos melódicos.');
+          return m + 1;
+        }
+        q += 8 + n + (n & 1);
+      }
+    }
+    p += 8 + size + (size & 1);
+  }
+  throw new Error('El archivo está incompleto.');
+}
+
+/* ---------- Reverb ---------- */
+let bus, conv, revOut, sends = {}, revOn = false, revT = 0;
+function impulse(c, [, secs, bright]) {    // ruido estéreo que decae y se oscurece, como una sala
+  const n = Math.round(c.sampleRate * secs), pre = Math.round(c.sampleRate * .012), b = new AudioBuffer({ length: n + pre, numberOfChannels: 2, sampleRate: c.sampleRate });
+  for (let k = 0; k < 2; k++) {
+    const d = b.getChannelData(k); let x = 9871 + k * 7919, lp = 0;
+    for (let i = 0; i < n; i++) {
+      x = (x * 1103515245 + 12345) & 0x7fffffff;
+      const t = i / n; lp += ((x / 0x3fffffff - 1) - lp) * (bright * (1 - .75 * t) + .03);
+      d[i + pre] = lp * Math.exp(-6.9 * t) * Math.min(1, i / 300);
+    }
+  }
+  return b;
+}
+function setRoom(k) { room = k; if (ctx && revOut) { bus.disconnect(); conv?.disconnect(); conv = new ConvolverNode(ctx, { buffer: impulse(ctx, ROOMS[k]) }); conv.connect(revOut); revOn = false; } save(); }
+const setSend = l => { if (synth) sends[ch(l)].gain.setTargetAtTime(l.send ?? .6, ctx.currentTime, .02); };
+function rampRev() {                       // con el fader en cero, la reverb se desconecta y no gasta
+  const g = rev.mute ? 0 : toGain(rev.pos), now = performance.now();
+  revOut.gain.setTargetAtTime(g * 1.6, ctx.currentTime, .02);
+  if (g) { revT = now; if (!revOn) { bus.connect(conv); revOn = true; } } else if (revOn && now - revT > 300) { bus.disconnect(); revOn = false; }
+}
 
 /* ---------- Motor ---------- */
-async function bytes(l) {
-  if (l.file) return l.file.arrayBuffer();
-  builtin ??= await (await fetch('prueba.sf2?v=2')).arrayBuffer();
-  return builtin.slice(0);
+const pool = new Map();                    // sonidos cargados: id -> { off, span, size, presets, t }
+const budget = (navigator.deviceMemory || 4) * 60 * 1048576;
+const soundBlob = async id => id === 'inc' ? (builtin ??= await (await fetch('prueba.sf2?v=2')).blob()) : files.get(id)?.file;
+const needs = sc => new Set(sc.ch.map(c => c.snd));
+function gap(span) {
+  let o = 0;
+  for (const r of [...pool.values()].sort((a, b) => a.off - b.off)) { if (r.off - o >= span) return o; o = r.off + r.span; }
+  return BANKS - o >= span ? o : -1;
 }
-async function loadLayer(l) {
-  const off = l.i * STEP, data = await bytes(l);
+/* Deja un sonido cargado en el motor. Si falta espacio, saca el que lleva más tiempo sin uso. */
+async function ensure(id, keep, optional) {
+  const have = pool.get(id);
+  if (have) { have.t = performance.now(); return true; }
+  const blob = await soundBlob(id);
+  if (!blob) throw new Error('El sonido ya no está en el dispositivo.');
+  const span = await bankSpan(blob);
+  const used = () => [...pool.values()].reduce((n, x) => n + x.size, 0);
+  let off;
+  while ((off = gap(span)) < 0 || (used() + blob.size > budget && pool.size > 1)) {
+    if (optional) return false;
+    const out = [...pool].filter(([k]) => k !== 'inc' && !keep.has(k)).sort((a, b) => a[1].t - b[1].t)[0];
+    if (!out) { if (off >= 0) break; throw new Error('Este preset usa demasiados bancos a la vez.'); }
+    pool.delete(out[0]); await synth.soundBankManager.deleteSoundBank(out[0]);
+  }
   let done; const changed = new Promise(r => { done = r; setTimeout(r, 1500); });
   synth.eventHandler.addEvent('presetListChange', 'carga', () => done());
-  await synth.soundBankManager.addSoundBank(data, 'canal' + l.i, off);
+  await synth.soundBankManager.addSoundBank(await blob.arrayBuffer(), id, off);
   await changed;
   synth.eventHandler.removeEvent('presetListChange', 'carga');
-  l.presets = synth.presetList.filter(p => !p.isDrum && p.bankMSB >= off && p.bankMSB < off + STEP)
+  const presets = synth.presetList.filter(p => !p.isDrum && p.bankMSB >= off && p.bankMSB < off + span)
     .map(p => ({ name: p.name, bank: p.bankMSB, lsb: p.bankLSB, prog: p.program }));
-  if (!l.presets.length) throw new Error('No trae instrumentos melódicos.');
-  l.pick = Math.max(0, l.presets.findIndex(p => p.name === l.want));
+  if (!presets.length) { await synth.soundBankManager.deleteSoundBank(id); throw new Error('No trae instrumentos melódicos.'); }
+  pool.set(id, { off, span, size: blob.size, presets, t: performance.now() });
+  layers.forEach(choose);                  // cargar un banco puede reasignar los canales
+  return true;
 }
+const ch = l => GROUPS[grp][l.i];
+const find = l => { const p = pool.get(l.snd)?.presets; return p ? p.find(x => x.name === l.want) || p[0] : null; };
 function choose(l) {
-  const p = l.presets[l.pick];
+  const p = l.inst = find(l);
   if (!p) return;
-  synth.controllerChange(l.i, 0, p.bank);
-  synth.controllerChange(l.i, 32, p.lsb);
-  synth.programChange(l.i, p.prog);
+  synth.controllerChange(ch(l), 0, p.bank);
+  synth.controllerChange(ch(l), 32, p.lsb);
+  synth.programChange(ch(l), p.prog);
 }
-const cutOff = l => { synth.controllerChange(l.i, 64, 0); synth.controllerChange(l.i, 120, 0); };
-const setGain = (l, g) => { l.g = g; synth.midiChannels[l.i].setSystemParameter('gain', g); };
+const cutCh = c => { synth.controllerChange(c, 64, 0); synth.controllerChange(c, 120, 0); };
+const cutOff = l => cutCh(ch(l));
+const setGain = (l, g) => { l.g = g; synth.midiChannels[ch(l)].setSystemParameter('gain', g); };
+const sync = l => { synth.controllerChange(ch(l), 1, ctl[1] ?? 0); synth.controllerChange(ch(l), 11, ctl[11] ?? 127); synth.controllerChange(ch(l), 64, pedal); synth.pitchWheel(ch(l), bend); };
 
 /* Capa dormida: con el fader en cero (o en mute) no recibe notas ni gasta voces */
 function wake(l) {
   l.awake = true;
   if (!synth) return;
-  synth.controllerChange(l.i, 64, pedal);
-  if (l.pad) for (const [n, v] of new Map([...sus, ...held])) synth.noteOn(l.i, n, v);
+  sync(l);
+  if (l.pad) for (const [n, v] of new Map([...sus, ...held])) synth.noteOn(ch(l), n, v);
 }
 const target = l => l.mute || l.i >= nch ? 0 : toGain(l.pos);
 function ramps() {               // suaviza los movimientos y duerme al llegar a cero
@@ -79,6 +200,8 @@ function ramps() {               // suaviza los movimientos y duerme al llegar a
     if (l.g !== t) setGain(l, Math.abs(t - l.g) < .004 ? t : l.g + (t - l.g) * .4);
     if (t === 0 && l.g === 0 && l.awake) { l.awake = false; cutOff(l); }
   }
+  if (synth) for (const [g, t] of tails) if (performance.now() - t > 600 && GROUPS[g].every(c => !synth.midiChannels[c].voiceCount)) tails.delete(g);
+  if (revOut && !busy) rampRev();
   if (out1) out1.gain.setTargetAtTime(master.mute ? 0 : toGain(master.pos) * .55, ctx.currentTime, .015);
 }
 
@@ -88,7 +211,7 @@ async function boot() {
   modeButtons();
   try {
     if (!isSecureContext || !window.AudioWorkletNode) throw new Error('Abre esta página por HTTPS en Chrome.');
-    if (ctx) { synth?.destroy(); await ctx.close(); ctx = synth = out1 = null; }
+    if (ctx) { synth?.destroy(); await ctx.close(); ctx = synth = out1 = revOut = null; pool.clear(); tails.clear(); grp = 0; }
     const c = ctx = new AudioContext({ latencyHint: MODES[mode][1] });
     await c.resume();
     await c.audioWorklet.addModule('spessasynth_processor.min.js');
@@ -99,22 +222,78 @@ async function boot() {
     const soft = new WaveShaperNode(c, { curve });
     synth.connect(pre); pre.connect(half); half.connect(soft); soft.connect(c.destination);
     out1 = pre; master.an = meter(c); pre.connect(master.an);
-    for (const l of layers) {
-      if (!l.file) { const f = await idb('readonly', s => s.get(l.i)).catch(() => null); if (f) l.file = f; }
-      try { await loadLayer(l); }
-      catch (e) { if (!l.file) throw e; l.file = null; l.want = BUILTIN[l.i]; await loadLayer(l); }
-      l.an = meter(c); synth.connectChannel(l.an, l.i);
-    }
+    bus = new GainNode(c); sends = {};
+    revOut = new GainNode(c, { gain: 0 }); revOut.connect(pre); rev.an = meter(c); revOut.connect(rev.an);
+    for (const n of GROUPS.flat()) { sends[n] = new GainNode(c, { gain: 0 }); synth.connectChannel(sends[n], n); sends[n].connect(bus); }
+    conv = null; setRoom(room);
+    await ensure('inc', new Set());
     await synth.isReady;
     synth.setSystemParameter('voiceCap', 160);
-    for (const l of layers) { choose(l); l.awake = false; setGain(l, 0); }
-    names(); $('start').hidden = true; say(''); zero();
+    synth.setSystemParameter('reverbGain', 0);   // solo suena la reverb del mezclador
+    await loadLibrary();
+    // Se carga todo lo que quepa antes de tocar: leer un SF2 grande en vivo puede cortar el audio
+    const i = S.scenes.indexOf(cur()), n = S.scenes.length;
+    const order = [cur(), S.scenes[(i + 1) % n], S.scenes[(i + n - 1) % n], ...S.quick.map(byId).filter(Boolean), ...S.scenes];
+    const ids = [...new Set(order.flatMap(x => [...needs(x)]))].filter(x => x !== 'inc'), must = needs(cur());
+    let k = 0;
+    for (const id of ids) {
+      $('smsg').textContent = `Cargando sonidos ${++k} de ${ids.length}…`;
+      try { await ensure(id, must, !must.has(id)); } catch { /* se avisa al usar ese preset */ }
+    }
+    for (const l of layers) { l.an = meter(c); synth.connectChannel(l.an, ch(l)); repair(l); choose(l); setSend(l); l.awake = false; setGain(l, 0); }
+    names(); $('start').hidden = true; zero();
     busy = false;
     await connect();
   } catch (e) { $('start').hidden = false; $('smsg').textContent = 'No se pudo encender: ' + e.message; }
   busy = false; $('on').disabled = false; modeButtons();
 }
 const meter = c => new AnalyserNode(c, { fftSize: 1024 });
+function repair(l) {                       // sonido perdido: usa uno incluido y avisa
+  if (pool.has(l.snd)) return;
+  l.snd = 'inc'; l.want = BUILTIN[l.i];
+  say(`Canal ${l.i + 1}: no se pudo cargar su sonido, uso ${l.want}.`, true);
+}
+
+/* ---------- Presets ---------- */
+let wantId = null, going = false;
+async function go(id) {
+  if (!byId(id)) return;
+  wantId = id;
+  if (going || busy) return;
+  going = true;
+  try { while (wantId) { const x = wantId; wantId = null; await change(byId(x)); } } finally { going = false; }
+}
+async function change(sc) {
+  if (!sc) return;
+  if (sc.id === S.cur) { layers.forEach(l => { l.pos = sc.ch[l.i].pos; l.mute = sc.ch[l.i].mute; paint(l); }); Object.assign(rev, sc.rev); paint(rev); return head(); }
+  if (synth) {
+    const keep = new Set([...needs(sc), ...layers.map(l => l.snd)]), miss = [...needs(sc)].filter(x => !pool.has(x));
+    if (miss.length) say(`Cargando ${sc.name}…`);
+    for (const x of miss) try { await ensure(x, keep); } catch { /* repair() avisa */ }
+    if (miss.length) say('');
+    needs(sc).forEach(x => { const q = pool.get(x); if (q) q.t = performance.now(); });
+    if (wantId) return;                    // llegó otro cambio mientras cargaba
+    tails.set(grp, performance.now());
+    layers.forEach(l => synth.disconnectChannel(l.an, ch(l)));
+    grp = (grp + 1) % GROUPS.length;
+    if (tails.delete(grp)) GROUPS[grp].forEach(cutCh);
+  }
+  S.cur = sc.id; Object.assign(rev, sc.rev); paint(rev);
+  for (const l of layers) {
+    Object.assign(l, sc.ch[l.i]);
+    if (synth) {
+      repair(l); choose(l); sync(l); setSend(l);
+      synth.connectChannel(l.an, ch(l));
+      setGain(l, target(l)); l.awake = l.g > 0; l.lv = 0;
+    }
+  }
+  names(); save();
+}
+const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId) || cur()); go(S.scenes[(i + d + n) % n].id); };
+/* Los sonidos se guardan solos; los niveles y mutes, solo con Guardar */
+const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; c.pad = l.pad; c.send = l.send; save(); };
+const dirty = () => [...layers, rev].some(l => { const c = l.fx ? cur().rev : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
+function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; save(); head(); say('Niveles guardados en ' + num(cur()) + '.'); }
 
 /* ---------- Notas ---------- */
 function send(st, a, b) {
@@ -123,19 +302,22 @@ function send(st, a, b) {
   if (off) { if (pedal >= 64 && held.has(a)) sus.set(a, held.get(a)); held.delete(a); }
   if (st === 0xB0 && a === 64) { pedal = b; if (b < 64) sus.clear(); }
   if (st === 0xB0 && (a === 120 || a === 123)) { held.clear(); sus.clear(); }
+  if (st === 0xB0 && (a === 1 || a === 11)) ctl[a] = b;
+  if (st === 0xE0) bend = a | b << 7;
   if (!synth) return;
   for (const l of layers) {
     if (!l.awake) continue;
-    if (on) synth.noteOn(l.i, a, b);
-    else if (off) synth.noteOff(l.i, a);
-    else if (st === 0xB0 && [1, 11, 64, 66, 67, 120, 123].includes(a)) synth.controllerChange(l.i, a, b);
-    else if (st === 0xD0) synth.channelPressure(l.i, a);
+    if (on) synth.noteOn(ch(l), a, b);
+    else if (off) synth.noteOff(ch(l), a);
+    else if (st === 0xB0 && [1, 11, 64, 66, 67, 120, 123].includes(a)) synth.controllerChange(ch(l), a, b);
+    else if (st === 0xD0) synth.channelPressure(ch(l), a);
+    else if (st === 0xE0) synth.pitchWheel(ch(l), bend);
   }
-  // La inflexión se envía a todos, para que una capa despierte afinada
-  if (st === 0xE0) layers.forEach(l => synth.pitchWheel(l.i, a | b << 7));
+  // Lo que quedó sonando del preset anterior solo recibe el término de las notas y el pedal
+  if (off || (st === 0xB0 && [64, 120, 123].includes(a))) for (const g of tails.keys()) for (const c of GROUPS[g]) { if (off) synth.noteOff(c, a); else synth.controllerChange(c, a, b); }
   if (on) $('note').textContent = NAMES[a % 12] + (Math.floor(a / 12) - 1);
 }
-function panic() { stress++; held.clear(); sus.clear(); pedal = 0; if (synth) { layers.forEach(cutOff); synth.stopAll(true); } }
+function panic() { stress++; held.clear(); sus.clear(); pedal = 0; if (synth) { GROUPS.flat().forEach(cutCh); synth.stopAll(true); } }
 
 /* ---------- MIDI ---------- */
 async function connect() {
@@ -153,7 +335,7 @@ function scan() {
   if (ins.length < had) panic();
   had = ins.length;
   $('dev').textContent = ins.length ? ins.map(p => p.name || 'Teclado MIDI').join(', ') : 'Sin teclado';
-  $('dev').className = ins.length ? '' : 'off';
+  $('dev').className = ins.length ? '' : 'off'; $('dev2').textContent = $('dev').textContent;
 }
 function onMidi(e) {
   const [s, a = 0, b = 0] = e.data;
@@ -165,20 +347,20 @@ function onMidi(e) {
 /* ---------- Mezclador ---------- */
 const el = (t, c, p) => { const e = document.createElement(t); if (c) e.className = c; p?.append(e); return e; };
 for (const s of strips) {
-  const ch = s.el = el('section', 'ch' + (s.master ? ' master' : ''), $('mix'));
-  ch.style.setProperty('--c', s.c);
-  const nm = el(s.master ? 'div' : 'button', 'nm', ch); s.nm = el('span', '', nm);
-  s.nm.textContent = s.master ? 'Master' : s.want.replace('Organo', 'Órgano');
-  if (!s.master) nm.onclick = () => openCh(s);
-  const bd = el('div', 'bd', ch); s.bar = el('i', '', el('div', 'mt', bd));
+  const st = s.el = el('section', 'ch' + (s.master || s.fx ? ' master' : ''), $('mix'));
+  st.style.setProperty('--c', s.c);
+  const nm = el(s.master ? 'div' : 'button', 'nm', st); s.nm = el('span', '', nm);
+  s.nm.textContent = s.master ? 'Master' : s.fx ? 'Reverb' : label(s.want);
+  if (s.fx) nm.onclick = () => $('drev').showModal(); else if (!s.master) nm.onclick = () => openCh(s);
+  const bd = el('div', 'bd', st); s.bar = el('i', '', el('div', 'mt', bd));
   const fd = s.fd = el('div', 'fd', bd), sc = el('div', 'sc', bd);
   for (const [p, t] of [[1, '6'], [.8, '0'], [.65, '6'], [.5, '12'], [.28, '24'], [0, '∞']]) {
     el('u', p === .8 ? 'z' : '', fd).style.setProperty('--p', p);
     const x = el('span', '', sc); x.textContent = t; x.style.setProperty('--p', p);
   }
-  s.cap = el('div', 'cap', fd); s.db = el('div', 'db', ch);
-  s.mu = el('button', 'mu', ch); s.mu.textContent = 'Mute';
-  s.mu.onclick = () => { s.mute = !s.mute; paint(s); ramps(); save(); };
+  s.cap = el('div', 'cap', fd); s.db = el('div', 'db', st);
+  s.mu = el('button', 'mu', st); s.mu.textContent = 'Mute';
+  s.mu.onclick = () => { s.mute = !s.mute; paint(s); ramps(); save(); head(); };
   Object.entries({ role: 'slider', tabindex: 0, 'aria-orientation': 'vertical', 'aria-valuemin': 0, 'aria-valuemax': 100 }).forEach(a => fd.setAttribute(...a));
   // Arrastre relativo: tocar el fader nunca hace saltar el volumen
   let drag = null, tap = 0;
@@ -194,12 +376,12 @@ for (const s of strips) {
   fd.onpointerup = fd.onpointercancel = e => {
     if (drag?.id !== e.pointerId) return;
     if (!drag.moved && e.type === 'pointerup') { if (e.timeStamp - tap < 350) { set(s, ZERO); tap = 0; } else tap = e.timeStamp; }
-    drag = null; save();
+    drag = null; save(); head();
   };
   fd.onkeydown = e => {
     const d = { ArrowUp: .02, ArrowRight: .02, ArrowDown: -.02, ArrowLeft: -.02, PageUp: .1, PageDown: -.1 }[e.key];
     if (d) set(s, s.pos + d); else if (e.key === 'Home') set(s, 0); else if (e.key === 'End') set(s, 1); else return;
-    e.preventDefault(); save();
+    e.preventDefault(); save(); head();
   };
   s.lv = 0; paint(s);
 }
@@ -212,14 +394,69 @@ function paint(s) {
   s.fd.setAttribute('aria-valuenow', Math.round(s.pos * 100)); s.fd.setAttribute('aria-valuetext', t);
   s.fd.setAttribute('aria-label', 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
 }
-const names = () => layers.forEach(l => { l.nm.textContent = (l.presets[l.pick]?.name || l.want).replace(/^Organo$/, 'Órgano'); paint(l); });
+const names = () => { layers.forEach(l => { l.nm.textContent = label(l.inst?.name || l.want); paint(l); }); head(); };
+
+/* ---------- Barra de presets ---------- */
+const quick = [0, 1, 2, 3].map(k => {
+  const b = el('button', 'q', $('quick')); el('b', '', b).textContent = k + 1; const t = el('span', '', b);
+  let hold = 0, long = false;
+  b.onpointerdown = () => { long = false; hold = setTimeout(() => { long = true; assign(k, S.cur); say(`Botón ${k + 1}: ${num(cur())} ${cur().name}.`); }, 650); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(hold);
+  b.onclick = () => { if (long) return; if (byId(S.quick[k])) go(S.quick[k]); else openPre(); };
+  return { b, t };
+});
+function assign(k, id) { S.quick[k] = id; save(); head(); }
+function head() {
+  const c = cur();
+  $('num').textContent = num(c); $('cname').textContent = c.name;
+  $('store').disabled = !dirty();
+  quick.forEach(({ b, t }, k) => { const q = byId(S.quick[k]); t.textContent = q ? q.name : 'Libre'; b.setAttribute('aria-pressed', !!q && q.id === c.id); b.classList.toggle('free', !q); });
+}
+$('prev').onclick = () => step(-1); $('next').onclick = () => step(1); $('store').onclick = store;
+
+/* Botón que pide un segundo toque antes de borrar */
+function twice(b, text, fn) {
+  let t = 0; b.textContent = text;
+  b.onclick = () => { if (t) { clearTimeout(t); t = 0; b.textContent = text; fn(); } else { b.textContent = '¿Seguro? Toca otra vez'; t = setTimeout(() => { t = 0; b.textContent = text; }, 2500); } };
+}
+function openPre() { list(); $('dpre').showModal(); }
+function list() {
+  const c = cur();
+  $('pname').value = c.name;
+  $('pup').disabled = S.scenes[0] === c; $('pdown').disabled = S.scenes.at(-1) === c; $('pdel').disabled = S.scenes.length < 2;
+  $('plist').replaceChildren(...S.scenes.map(sc => {
+    const li = el('li', sc === c ? 'on' : '');
+    const g = el('button', 'go', li); el('b', '', g).textContent = num(sc); el('span', '', g).textContent = sc.name;
+    g.onclick = async () => { await go(sc.id); list(); };
+    for (let k = 0; k < 4; k++) {
+      const q = el('button', 'as', li); q.textContent = k + 1; q.setAttribute('aria-pressed', S.quick[k] === sc.id);
+      q.setAttribute('aria-label', `Asignar ${sc.name} al botón ${k + 1}`);
+      q.onclick = () => { assign(k, S.quick[k] === sc.id ? null : sc.id); list(); };
+    }
+    return li;
+  }));
+}
+const add = async (name, chs, rv) => { const sc = scene(name, chs, rv), i = S.scenes.indexOf(cur()); S.scenes.splice(i + 1, 0, sc); const k = S.quick.findIndex(x => !byId(x)); if (k >= 0) S.quick[k] = sc.id; save(); await go(sc.id); list(); $('pname').select(); };
+$('bcur').onclick = openPre;
+$('pname').oninput = e => { cur().name = e.target.value.trim() || 'Sin nombre'; save(); head(); const o = $('plist').querySelector('.on span'); if (o) o.textContent = cur().name; };
+$('pnew').onclick = () => add('Nuevo', BUILTIN.map((w, i) => chan(w, i ? 0 : ZERO)));
+$('pdup').onclick = () => add(cur().name + ' 2', layers.map(({ snd, want, pos, mute, pad, send }) => ({ snd, want, pos, mute, pad, send })), { pos: rev.pos, mute: rev.mute });
+const shift = d => { const i = S.scenes.indexOf(cur()); S.scenes.splice(i + d, 0, S.scenes.splice(i, 1)[0]); save(); head(); list(); };
+$('pup').onclick = () => shift(-1); $('pdown').onclick = () => shift(1);
+twice($('pdel'), 'Eliminar', async () => {
+  const c = cur(), i = S.scenes.indexOf(c);
+  await go((S.scenes[i + 1] || S.scenes[i - 1]).id);
+  if (cur() === c) return;
+  S.scenes.splice(S.scenes.indexOf(c), 1); S.quick = S.quick.map(x => x === c.id ? null : x);
+  save(); head(); list();
+});
 
 const buf = new Float32Array(1024);
 function frame() {
   ramps();
   for (const s of strips) {
     let pk = 0;
-    if (s.an && (s.master || s.awake)) { s.an.getFloatTimeDomainData(buf); for (const v of buf) { const a = v < 0 ? -v : v; if (a > pk) pk = a; } }
+    if (s.an && (s.master || s.fx || s.awake)) { s.an.getFloatTimeDomainData(buf); for (const v of buf) { const a = v < 0 ? -v : v; if (a > pk) pk = a; } }
     s.lv = Math.max(pk, s.lv * .88);
     const h = s.lv < .001 ? 0 : Math.min(1, 1 + 20 * Math.log10(s.lv) / 54), q = Math.round((1 - Math.max(0, h)) * 100);
     if (q !== s.q) { s.q = q; s.bar.style.clipPath = `inset(${q}% 0 0)`; }
@@ -235,33 +472,60 @@ function openCh(l) {
 }
 function fill() {
   const l = editing;
-  $('cht').textContent = 'Canal ' + (l.i + 1) + (l.file ? ' · ' + l.file.name : '');
-  $('ins').replaceChildren(...l.presets.map((p, k) => new Option(p.name, k, false, k === l.pick)));
-  $('padm').checked = l.pad; $('rst').hidden = !l.file;
+  $('cht').textContent = `Canal ${l.i + 1} · ${num(cur())} ${cur().name}`;
+  $('snd').replaceChildren(new Option('Sonidos incluidos', 'inc', false, l.snd === 'inc'), ...[...files].map(([id, f]) => new Option(f.name, id, false, l.snd === id)));
+  $('ins').replaceChildren(...(pool.get(l.snd)?.presets || []).map(p => new Option(label(p.name), p.name, false, p === l.inst)));
+  $('padm').checked = l.pad; $('send').value = Math.round((l.send ?? .6) * 100);
 }
-$('ins').onchange = e => { const l = editing; l.pick = +e.target.value; l.want = l.presets[l.pick].name; cutOff(l); choose(l); if (l.awake) wake(l); names(); save(); };
-$('padm').onchange = e => { editing.pad = e.target.checked; save(); };
-$('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) swap(editing, f); };
-$('rst').onclick = () => swap(editing, null);
-async function swap(l, file) {
-  if (busy) return;
-  busy = true; $('ins').disabled = true;
-  const prev = { file: l.file, want: l.want };
-  $('chm').textContent = file ? `Cargando ${file.name} (${(file.size / 1048576).toFixed(1)} MB)…` : 'Cargando…';
-  cutOff(l); l.file = file; l.want = file ? '' : BUILTIN[l.i];
+$('ins').onchange = e => { const l = editing; l.want = e.target.value; cutOff(l); choose(l); if (l.awake) wake(l); names(); keepSound(l); };
+$('padm').onchange = e => { editing.pad = e.target.checked; keepSound(editing); };
+$('send').oninput = e => { editing.send = e.target.value / 100; setSend(editing); keepSound(editing); };
+function rooms() {
+  $('rooms').replaceChildren(...ROOMS.map(([t], k) => { const b = el('button'); b.textContent = t; b.setAttribute('aria-pressed', k === room); b.onclick = () => { setRoom(k); rooms(); }; return b; }));
+}
+rooms();
+$('snd').onchange = e => use(editing, e.target.value);
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || busy) return;
+  try { await bankSpan(f); } catch (x) { $('chm').textContent = `No se pudo leer ${f.name}. ${x.message}`; return; }
+  $('chm').textContent = `Guardando ${f.name}…`;
+  const id = await addFile(f);
+  if (await use(editing, id) && files.get(id).kept === false) $('chm').textContent += ' No cabe en el almacenamiento: habrá que cargarlo de nuevo al volver.';
+};
+async function use(l, id) {
+  if (busy || going) return false;
+  busy = true; $('snd').disabled = $('ins').disabled = true;
+  const f = files.get(id); let ok = false;
+  $('chm').textContent = f ? `Cargando ${f.name} (${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB)…` : '';
   try {
-    await loadLayer(l); l.want = l.presets[l.pick].name;
-    $('chm').textContent = l.presets.length === 1 ? 'Listo: 1 instrumento.' : `Listo: ${l.presets.length} instrumentos.`;
-    if (file) navigator.storage?.persist?.();
-    try { await idb('readwrite', s => file ? s.put(file, l.i) : s.delete(l.i)); }
-    catch { $('chm').textContent += ' No cabe en el almacenamiento: habrá que cargarlo de nuevo al volver.'; }
-  } catch (e) {
-    Object.assign(l, prev);
-    try { await loadLayer(l); } catch { /* se recupera al reiniciar el audio */ }
-    $('chm').textContent = `No se pudo leer ${file?.name || 'el sonido'}. Debe ser SF2 o SF3.`;
-  }
-  layers.forEach(choose);        // cambiar un banco puede reasignar los otros canales
-  busy = false; $('ins').disabled = false; fill(); names(); save(); zero();
+    await ensure(id, new Set([id, ...layers.filter(x => x !== l).map(x => x.snd)]));
+    cutOff(l); l.snd = id; const ps = pool.get(id).presets;
+    l.want = (ps.find(p => p.name === l.want) || (id === 'inc' && ps.find(p => p.name === BUILTIN[l.i])) || ps[0]).name;
+    layers.forEach(choose); keepSound(l); ok = true;
+    if (f) $('chm').textContent = ps.length === 1 ? 'Listo: 1 instrumento.' : `Listo: ${ps.length} instrumentos.`;
+  } catch (e) { $('chm').textContent = 'No se pudo cargar. ' + e.message; }
+  busy = false; $('snd').disabled = $('ins').disabled = false; fill(); names(); zero();
+  return ok;
+}
+/* Biblioteca: ver y borrar los sonidos propios */
+function library() {
+  $('lib').replaceChildren(...[...files].map(([id, f]) => {
+    const n = S.scenes.filter(sc => needs(sc).has(id)).length, li = el('li');
+    const t = el('span', '', li); t.textContent = f.name;
+    el('small', '', t).textContent = `${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB · ${n ? `en ${n} preset${n > 1 ? 's' : ''}` : 'sin uso'}`;
+    twice(el('button', '', li), 'Borrar', async () => {
+      if (busy || going) return;
+      S.scenes.forEach(sc => sc.ch.forEach((c, i) => { if (c.snd === id) { c.snd = 'inc'; c.want = BUILTIN[i]; } }));
+      layers.forEach(l => { if (l.snd === id) { l.snd = 'inc'; l.want = BUILTIN[l.i]; if (synth) { cutOff(l); choose(l); } } });
+      files.delete(id); if (pool.delete(id)) await synth.soundBankManager.deleteSoundBank(id).catch(() => {});
+      if (synth) layers.forEach(choose);
+      await idb('files', 'readwrite', s => s.delete(id)).catch(() => {});
+      names(); save(); library();
+    });
+    return li;
+  }));
+  $('nolib').hidden = files.size > 0;
 }
 
 /* ---------- Ajustes y medición ---------- */
@@ -291,11 +555,11 @@ function channels() {
   layers.forEach(l => { l.el.hidden = l.i >= nch; });
   $('nch').replaceChildren(...[4, 5].map(n => {
     const b = document.createElement('button'); b.textContent = n + ' + master'; b.setAttribute('aria-pressed', n === nch);
-    b.onclick = () => { nch = n; channels(); save(); };
+    b.onclick = () => { nch = n; channels(); save(); head(); };
     return b;
   }));
 }
-channels();
+channels(); names();
 /* Carga pesada: acordes de 8 notas con pedal durante 10 segundos */
 $('load').onclick = async () => {
   if (!synth) return;
@@ -330,7 +594,7 @@ $('copy').onclick = async () => { const t = report(); try { await navigator.clip
 // Pantalla completa y horizontal, aunque el giro automático esté apagado (Chrome en Android)
 const wide = async () => { try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } catch { /* opcional */ } };
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
-$('bset').onclick = () => $('dset').showModal();
+$('bset').onclick = () => { library(); $('dset').showModal(); };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
 $('panic').onclick = panic;
 

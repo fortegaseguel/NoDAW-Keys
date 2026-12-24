@@ -4,15 +4,21 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=3">
+<link rel="stylesheet" href="estilo.css?v=4">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
-  <h1>NoDAW <b>Keys</b></h1>
+  <button id="bcur" aria-label="Abrir presets"><b id="num">01</b><span id="cname"></span></button>
+  <button id="store" disabled>Guardar</button>
+  <div id="quick" role="group" aria-label="Accesos a presets"></div>
   <p id="dev" class="off">Sin teclado</p>
-  <p id="msg" role="status"></p>
   <nav><button id="bkeys" aria-pressed="false">Teclas</button><button id="bset">Ajustes</button><button id="panic">Pánico</button></nav>
 </header>
-<main id="mix" aria-label="Mezclador"></main>
+<div id="deck">
+  <button id="prev" aria-label="Preset anterior"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
+  <main id="mix" aria-label="Mezclador"></main>
+  <button id="next" aria-label="Preset siguiente"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></button>
+</div>
+<p id="msg" role="status"></p>
 <p id="turn">Gira el teléfono: el mezclador está pensado en horizontal.</p>
 <section id="kb" hidden><button id="dn" aria-label="Bajar una octava">−</button><div id="keys"></div><button id="up" aria-label="Subir una octava">+</button></section>
 
@@ -25,24 +31,45 @@
 
 <dialog id="dch" aria-labelledby="cht">
   <h2 id="cht"></h2>
+  <label for="snd">Archivo de sonido</label><select id="snd"></select>
   <label for="ins">Instrumento</label><select id="ins"></select>
   <label class="file"><input type="file" id="file"><span>Cargar un sonido tuyo (SF2 o SF3)</span></label>
   <label class="chk"><input type="checkbox" id="padm"><span>Entrar con el acorde apretado<small>Al subir el fader desde cero. Ideal para pads y cuerdas.</small></span></label>
+  <label for="send">Envío a reverb</label><input type="range" id="send" min="0" max="100">
   <p id="chm" role="status"></p>
-  <div class="row"><button id="rst">Volver al sonido incluido</button><button class="pri" data-close>Listo</button></div>
+  <div class="row"><button class="pri" data-close>Listo</button></div>
+</dialog>
+
+<dialog id="drev" aria-labelledby="revt">
+  <h2 id="revt">Reverb</h2>
+  <div class="row" id="rooms"></div>
+  <p class="dim">El tipo vale para todos los presets. El nivel del fader se guarda en cada uno. En la ventana de cada canal ajustas cuánta recibe.</p>
+  <div class="row"><button class="pri" data-close>Listo</button></div>
+</dialog>
+
+<dialog id="dpre" aria-labelledby="pret">
+  <h2 id="pret">Presets</h2>
+  <label for="pname">Nombre del preset en uso</label><input id="pname" maxlength="30" autocomplete="off">
+  <div class="row"><button id="pdup">Duplicar</button><button id="pup">Subir</button><button id="pdown">Bajar</button><button id="pdel"></button></div>
+  <p class="dim">Toca un preset para usarlo. Los números de la derecha lo asignan a los botones de arriba.</p>
+  <ul id="plist"></ul>
+  <div class="row"><button id="pnew">Nuevo preset</button><button class="pri" data-close>Listo</button></div>
 </dialog>
 
 <dialog id="dset" aria-labelledby="sett">
   <h2 id="sett">Ajustes</h2>
+  <h3>Mis sonidos</h3>
+  <p class="dim" id="nolib">Aún no cargas ninguno. Toca el nombre de un canal para hacerlo.</p>
+  <ul id="lib"></ul>
   <h3>Canales</h3>
   <div class="row" id="nch"></div>
   <h3>Velocidad del audio</h3>
   <div class="row" id="modes"></div>
   <p class="dim">Mínima responde antes. Si escuchas chasquidos, sube un nivel.</p>
-  <dl><div><dt>Retardo estimado</dt><dd id="lat">–</dd></div><div><dt>Espera MIDI</dt><dd id="wait">–</dd></div><div><dt>Voces sonando</dt><dd id="voc">0</dd></div><div><dt>Cortes de audio</dt><dd id="cut">–</dd></div><div><dt>Última nota</dt><dd id="note">–</dd></div></dl>
+  <dl><div><dt>Teclado</dt><dd id="dev2">Sin teclado</dd></div><div><dt>Retardo estimado</dt><dd id="lat">–</dd></div><div><dt>Espera MIDI</dt><dd id="wait">–</dd></div><div><dt>Voces sonando</dt><dd id="voc">0</dd></div><div><dt>Cortes de audio</dt><dd id="cut">–</dd></div><div><dt>Última nota</dt><dd id="note">–</dd></div></dl>
   <div class="row"><button id="full">Pantalla completa</button><button id="load">Exigir 10 s</button><button id="copy">Copiar resultado</button></div>
   <textarea id="out" readonly rows="6" hidden aria-label="Resultado de la prueba"></textarea>
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. Motor: <a href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=3"></script></body></html>
+<script type="module" src="app.js?v=4"></script></body></html>
