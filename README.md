@@ -17,11 +17,13 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 - Los 4 pads de arriba cargan un preset completo con un toque. Mantén apretado un pad para elegir cuál carga, o arrástralo sobre otro para cambiar el orden.
 - Toca el número para abrir la lista: ahí nombras, eliges color, copias, eliminas y arrastras presets a otro número. Para asignar, elige un preset y toca el pad donde lo quieres.
 - Arrastra el nombre de un canal sobre otro para intercambiarlos.
-- Los sonidos de cada canal se guardan solos. Los niveles, los mutes y la reverb se guardan con **Guardar**. **Solo** es momentáneo.
+- Los sonidos de cada canal se guardan solos. Los niveles, los mutes, la reverb y el volumen se guardan con **Guardar**. **Solo** es momentáneo.
 - Las notas sostenidas al cambiar terminan con el sonido anterior.
 - **Parar notas** apaga de golpe todas las notas, por si una queda pegada.
 
-La reverb tiene su propio fader junto al master. Toca su nombre para elegir sala, salón o catedral.
+El fader **Volumen** es el de cada preset: sirve para emparejar de oído los presets entre sí. El volumen general se ajusta en el dispositivo o en la mesa.
+
+La reverb tiene su propio fader junto al volumen. Toca su nombre para elegir sala, salón o catedral.
 
 Doble toque en un fader lo deja en 0 dB. En **Ajustes** están la cantidad de canales, la velocidad del audio y la prueba de exigencia.
 

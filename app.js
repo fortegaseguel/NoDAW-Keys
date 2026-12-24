@@ -27,7 +27,7 @@ const ZERO = .8;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const isPad = w => w === 'Cuerdas' || w === 'Pad';
 const chan = (want, pos = 0) => ({ snd: 'inc', want, pos, mute: false, pad: isPad(want), send: isPad(want) ? 1 : .6 });
-const scene = (name, ch, rev = { pos: .6, mute: false }) => ({ id: uid(), name, ch, rev: { ...rev } });
+const scene = (name, ch, rev = { pos: .6, mute: false }, vol = { pos: .8, mute: false }) => ({ id: uid(), name, ch, rev: { ...rev }, vol: { ...vol } });
 const ROOMS = [['Sala', .9, .4], ['Salón', 2.2, .3], ['Catedral', 4.5, .22]];   // nombre, duración en segundos, brillo
 const factory = () => [
   scene('Piano y cuerdas', [chan('Piano', .8), chan('Cuerdas', .55), chan('Pad'), chan('Campanas'), chan('Organo')]),
@@ -43,7 +43,8 @@ if (!S?.scenes?.length) {
   if (old?.ch) S.scenes.unshift(scene('Mi mezcla', old.ch.map((c, i) => ({ ...chan(c.want || BUILTIN[i], c.pos ?? 0), mute: !!c.mute, pad: !!c.pad }))));
   S.quick = S.scenes.slice(0, 4).map(x => x.id); S.cur = S.scenes[0].id;
 } else old = null;
-S.scenes.forEach(x => { x.rev ??= { pos: .6, mute: false }; });
+// El master es el volumen de cada preset (antes era uno solo para todos)
+S.scenes.forEach(x => { x.rev ??= { pos: .6, mute: false }; x.vol ??= { pos: S.master ?? .8, mute: false }; });
 // Cada preset vive en un número fijo y tiene un color
 if (S.scenes.some(x => x.slot == null)) S.scenes.forEach((x, i) => { x.slot = i; x.hue = [0, 5, 2, 4, 6, 1, 7, 3][i % 8]; });
 const sort = () => S.scenes.sort((a, b) => a.slot - b.slot);
@@ -55,7 +56,7 @@ const cur = () => byId(S.cur) || S.scenes[0];
 const num = sc => two(sc.slot);
 
 const layers = COLORS.map((c, i) => ({ i, c, ...cur().ch[i], inst: null, g: 0, awake: false }));
-const master = { c: '#fff', pos: S.master, mute: false, master: true };
+const master = { c: '#fff', ...cur().vol, master: true };
 const rev = { c: '#ff9fd0', ...cur().rev, fx: true };
 const strips = [...layers, rev, master];
 let room = S.room ?? 1;
@@ -63,7 +64,7 @@ let mode = S.mode, nch = S.nch === 5 ? 5 : 4;
 let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, had = 0, last = 'sin hacer', editing = null;
 let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan
 const held = new Map(), sus = new Map(), ctl = {}; let pedal = 0, bend = 8192;
-const save = () => { S.mode = mode; S.nch = nch; S.master = master.pos; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
+const save = () => { S.mode = mode; S.nch = nch; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
 let sayT = 0;
 const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; clearTimeout(sayT); if (t && !err) sayT = setTimeout(() => say(''), 3500); };
 
@@ -203,7 +204,9 @@ function wake(l) {
 // Solo: si hay algún canal en solo, los demás callan. Es momentáneo, no se guarda en el preset.
 const soloing = () => layers.some(l => l.solo && l.i < nch);
 const heard = l => !l.mute && l.i < nch && (l.solo || !soloing());
-const target = l => heard(l) ? toGain(l.pos) : 0;
+// El master va dentro de cada canal: así lo que quedó sonando del preset anterior conserva su volumen
+const volume = () => master.mute ? 0 : toGain(master.pos);
+const target = l => heard(l) ? toGain(l.pos) * volume() : 0;
 function ramps() {               // suaviza los movimientos y duerme al llegar a cero
   if (synth && !busy) for (const l of layers) {
     const t = target(l);
@@ -213,7 +216,7 @@ function ramps() {               // suaviza los movimientos y duerme al llegar a
   }
   if (synth) for (const [g, t] of tails) if (performance.now() - t > 600 && GROUPS[g].every(c => !synth.midiChannels[c].voiceCount)) tails.delete(g);
   if (revOut && !busy) rampRev();
-  if (out1) out1.gain.setTargetAtTime(master.mute ? 0 : toGain(master.pos) * .55, ctx.currentTime, .015);
+  if (out1) out1.gain.setTargetAtTime(master.mute ? 0 : .55, ctx.currentTime, .015);
 }
 
 async function boot() {
@@ -276,7 +279,7 @@ async function go(id) {
 }
 async function change(sc) {
   if (!sc) return;
-  if (sc.id === S.cur) { layers.forEach(l => { l.pos = sc.ch[l.i].pos; l.mute = sc.ch[l.i].mute; paint(l); }); Object.assign(rev, sc.rev); paint(rev); return head(); }
+  if (sc.id === S.cur) { layers.forEach(l => { l.pos = sc.ch[l.i].pos; l.mute = sc.ch[l.i].mute; paint(l); }); Object.assign(rev, sc.rev); Object.assign(master, sc.vol); paint(rev); paint(master); return head(); }
   if (synth) {
     const keep = new Set([...needs(sc), ...layers.map(l => l.snd)]), miss = [...needs(sc)].filter(x => !pool.has(x));
     if (miss.length) say(`Cargando ${sc.name}…`);
@@ -289,7 +292,7 @@ async function change(sc) {
     grp = (grp + 1) % GROUPS.length;
     if (tails.delete(grp)) GROUPS[grp].forEach(cutCh);
   }
-  S.cur = sc.id; Object.assign(rev, sc.rev); paint(rev);
+  S.cur = sc.id; Object.assign(rev, sc.rev); Object.assign(master, sc.vol); paint(rev); paint(master);
   layers.forEach(l => { l.solo = false; });
   for (const l of layers) {
     Object.assign(l, sc.ch[l.i]);
@@ -304,8 +307,8 @@ async function change(sc) {
 const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId) || cur()); go(S.scenes[(i + d + n) % n].id); };
 /* Los sonidos se guardan solos; los niveles y mutes, solo con Guardar */
 const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; c.pad = l.pad; c.send = l.send; save(); };
-const dirty = () => [...layers, rev].some(l => { const c = l.fx ? cur().rev : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
-function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; save(); head(); say('Niveles guardados en ' + num(cur()) + '.'); }
+const dirty = () => [...strips].some(l => { const c = l.fx ? cur().rev : l.master ? cur().vol : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
+function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos; c.mute = l.mute; }); cur().rev = { pos: rev.pos, mute: rev.mute }; cur().vol = { pos: master.pos, mute: master.mute }; save(); head(); say('Niveles guardados en ' + num(cur()) + '.'); }
 
 /* ---------- Notas ---------- */
 function send(st, a, b) {
@@ -362,7 +365,7 @@ for (const s of strips) {
   const st = s.el = el('section', 'ch' + (s.master || s.fx ? ' master' : ''), $('mix'));
   st.style.setProperty('--c', s.c);
   const nm = el(s.master ? 'div' : 'button', 'nm', st); s.nm = el('span', '', nm);
-  s.nm.textContent = s.master ? 'Master' : s.fx ? 'Reverb' : label(s.want);
+  s.nm.textContent = s.master ? 'Volumen' : s.fx ? 'Reverb' : label(s.want);
   if (s.fx) nm.onclick = () => $('drev').showModal(); else if (!s.master) nm.onclick = () => openCh(s);
   const bd = el('div', 'bd', st); s.bar = el('i', '', el('div', 'mt', bd));
   const fd = s.fd = el('div', 'fd', bd), sc = el('div', 'sc', bd);
@@ -409,7 +412,7 @@ function paint(s) {
   s.el.classList.toggle('zz', !s.pos || (s.so ? !heard(s) : s.mute));
   if (s.so) { s.so.setAttribute('aria-pressed', !!s.solo); s.so.setAttribute('aria-label', 'Solo ' + s.nm.textContent); }
   s.fd.setAttribute('aria-valuenow', Math.round(s.pos * 100)); s.fd.setAttribute('aria-valuetext', t);
-  s.fd.setAttribute('aria-label', 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
+  s.fd.setAttribute('aria-label', s.master ? 'Volumen del preset' : 'Volumen ' + s.nm.textContent); s.mu.setAttribute('aria-label', 'Mute ' + s.nm.textContent);
 }
 const names = () => { layers.forEach(l => { l.nm.textContent = label(l.inst?.name || l.want); paint(l); }); head(); };
 
@@ -549,14 +552,14 @@ function list() {
   $('hues').replaceChildren(...HUES.map(([t, c], k) => { const b = el('button'); b.style.setProperty('--c', c); b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', sc.hue === k); b.onclick = () => { sc.hue = k; save(); head(); list(); }; return b; }));
   $('pdel').disabled = S.scenes.length < 2;
 }
-async function create(name, chs, rv, h) {
-  const x = Object.assign(scene(name, chs, rv), { slot: pick, hue: h });
+async function create(name, chs, rv, h, vol) {
+  const x = Object.assign(scene(name, chs, rv, vol), { slot: pick, hue: h });
   S.scenes.push(x); sort(); save(); await go(x.id); head(); list(); $('pname').select();
 }
 $('bcur').onclick = openPre; $('bpre').onclick = openPre;
 $('pname').oninput = e => { const x = at(pick); if (!x) return; x.name = e.target.value.trim() || 'Sin nombre'; save(); head(); $('slots').children[pick].querySelector('span').textContent = x.name; };
 $('pnew').onclick = () => create('Nuevo', BUILTIN.map((w, i) => chan(w, i ? 0 : ZERO)), undefined, pick % HUES.length);
-$('pcopy').onclick = () => create(cur().name, layers.map(grab), { pos: rev.pos, mute: rev.mute }, cur().hue);
+$('pcopy').onclick = () => create(cur().name, layers.map(grab), { pos: rev.pos, mute: rev.mute }, cur().hue, { pos: master.pos, mute: master.mute });
 twice($('pdel'), 'Eliminar', async () => {
   const c = at(pick); if (!c || S.scenes.length < 2) return;
   if (c === cur()) { const i = S.scenes.indexOf(c); await go((S.scenes[i + 1] || S.scenes[i - 1]).id); if (cur() === c) return; }
@@ -581,6 +584,7 @@ function frame() {
   for (const s of strips) {
     let pk = 0;
     if (s.an && (s.master || s.fx || s.awake)) { s.an.getFloatTimeDomainData(buf); for (const v of buf) { const a = v < 0 ? -v : v; if (a > pk) pk = a; } }
+    if (!s.master) pk /= volume() || 1;     // el medidor del canal muestra su nivel antes del master
     s.lv = Math.max(pk, s.lv * .88);
     const h = s.lv < .001 ? 0 : Math.min(1, 1 + 20 * Math.log10(s.lv) / 54), q = Math.round((1 - Math.max(0, h)) * 100);
     if (q !== s.q) { s.q = q; s.bar.style.clipPath = `inset(${q}% 0 0)`; }
@@ -678,7 +682,7 @@ function channels() {
   $('mix').style.setProperty('--n', nch);
   layers.forEach(l => { l.el.hidden = l.i >= nch; });
   $('nch').replaceChildren(...[4, 5].map(n => {
-    const b = document.createElement('button'); b.textContent = n + ' + master'; b.setAttribute('aria-pressed', n === nch);
+    const b = document.createElement('button'); b.textContent = n + ' canales'; b.setAttribute('aria-pressed', n === nch);
     b.onclick = () => { nch = n; channels(); layers.forEach(paint); save(); head(); };
     return b;
   }));
