@@ -6,6 +6,10 @@ final class Motor {
     private Motor() {}
     static native boolean abrir();
     static native void cerrar();
+    /** Frecuencia y bloque propios del teléfono, para acertar con la vía rápida. */
+    static native void equipo(int hz, int bloque);
+    static native String vias();
+    static native boolean via(int numero);
     static native int buffer(int muestras);
     static native String cargar(String id, String ruta);
     static native void descargar(String id);

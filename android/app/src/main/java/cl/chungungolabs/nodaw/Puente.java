@@ -1,6 +1,8 @@
 package cl.chungungolabs.nodaw;
 
 import android.content.Context;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.util.Base64;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
@@ -55,6 +57,19 @@ final class Puente {
     @JavascriptInterface public void room(int k) { Motor.sala(k); }
     @JavascriptInterface public String meters() { return Motor.medidores(); }
     @JavascriptInterface public String status() { return Motor.estado(); }
+    @JavascriptInterface public String paths() { return Motor.vias(); }
+    @JavascriptInterface public boolean path(int i) { return Motor.via(i); }
+    /** Por dónde sale el sonido: sirve para avisar si es Bluetooth, que agrega mucho retardo. */
+    @JavascriptInterface public String output(int id) {
+        for (AudioDeviceInfo d : ((AudioManager) app.getSystemService(Context.AUDIO_SERVICE)).getDevices(AudioManager.GET_DEVICES_OUTPUTS)) if (d.getId() == id) switch (d.getType()) {
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "parlante";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: case AudioDeviceInfo.TYPE_WIRED_HEADSET: case AudioDeviceInfo.TYPE_LINE_ANALOG: return "jack";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: case 26: case 27: return "Bluetooth";
+            case AudioDeviceInfo.TYPE_USB_DEVICE: case AudioDeviceInfo.TYPE_USB_HEADSET: case AudioDeviceInfo.TYPE_USB_ACCESSORY: return "USB";
+            default: return "tipo " + d.getType();
+        }
+        return "";
+    }
     @JavascriptInterface public int buffer(int n) { return Motor.buffer(n); }
 
     /* Copia de un SF2 elegido por el usuario, por partes */

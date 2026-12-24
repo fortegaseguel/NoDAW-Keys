@@ -6,7 +6,10 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <set>
+#include <shared_mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <fluidsynth.h>
 
@@ -15,7 +18,7 @@ constexpr int CH = 16, BLK = 256;
 /* Reverb de red de retardos (8 líneas). Cada tipo cambia tamaño, duración y brillo. */
 class Reverb {
 public:
-    void start(float rate) { sr = rate; for (auto &l : line) l.assign(size_t(rate * .12f), 0.f); pre.assign(size_t(rate * .05f), 0.f); set(1); }
+    void start(float rate) { sr = rate; kind = -1; pw = 0; for (auto &l : line) l.assign(size_t(rate * .12f), 0.f); pre.assign(size_t(rate * .05f), 0.f); set(1); }
     void set(int kind) { want.store(kind); }
     void clear() { for (auto &l : line) std::fill(l.begin(), l.end(), 0.f); std::fill(pre.begin(), pre.end(), 0.f); lp.fill(0); energy = 0; }
     /* Suma la reverb de inL/inR en outL/outR. Devuelve sin calcular si no queda nada sonando. */
@@ -62,8 +65,35 @@ public:
     ~Motor() { stop(); }
 
     bool start(float rate) {
-        std::lock_guard<std::mutex> g(life);
-        if (synth) return true;
+        std::unique_lock<std::shared_mutex> g(life);
+        return synth || create(rate);
+    }
+    /* Cambia la frecuencia de muestreo. Solo con la salida cerrada: FluidSynth exige crear el sintetizador
+       de nuevo, así que se vuelven a cargar los archivos y se restaura el instrumento de cada canal. */
+    bool retune(float rate) {
+        std::unique_lock<std::shared_mutex> g(life);
+        if (!synth || rate == sr) return synth != nullptr;
+        destroy();
+        if (!create(rate)) return false;
+        fonts.clear();
+        for (auto &[id, path] : paths) { const int sf = fluid_synth_sfload(synth, path.c_str(), 0); if (sf != FLUID_FAILED) fonts[id] = sf; }
+        for (auto &[id, b, n] : pins) if (auto f = fonts.find(id); f != fonts.end()) fluid_synth_pin_preset(synth, f->second, b, n);
+        for (auto &[c, x] : progs) if (auto f = fonts.find(std::get<0>(x)); f != fonts.end()) fluid_synth_program_select(synth, c, f->second, std::get<1>(x), std::get<2>(x));
+        return true;
+    }
+    void stop() {
+        std::unique_lock<std::shared_mutex> g(life);
+        destroy(); fonts.clear(); paths.clear(); pins.clear(); progs.clear();
+    }
+private:
+    using Lock = std::shared_lock<std::shared_mutex>;          // todo lo que usa el sintetizador, salvo render
+    void destroy() {
+        ready.store(false);
+        if (synth) delete_fluid_synth(synth);
+        if (settings) delete_fluid_settings(settings);
+        synth = nullptr; settings = nullptr;
+    }
+    bool create(float rate) {
         sr = rate;
         settings = new_fluid_settings();
         fluid_settings_setnum(settings, "synth.sample-rate", rate);
@@ -84,22 +114,17 @@ public:
         ready.store(true);
         return true;
     }
-    void stop() {
-        ready.store(false);
-        std::lock_guard<std::mutex> g(life);
-        if (synth) delete_fluid_synth(synth);
-        if (settings) delete_fluid_settings(settings);
-        synth = nullptr; settings = nullptr; fonts.clear();
-    }
+public:
 
     /* ---- Sonidos ---- */
     /* Carga un SF2 y entrega sus instrumentos melódicos: "banco\tprograma\tnombre\n" */
     std::string load(const std::string &id, const std::string &path) {
+        Lock g(life);
         if (!synth) return "";
         auto f = fonts.find(id);
         int sf = f != fonts.end() ? f->second : fluid_synth_sfload(synth, path.c_str(), 0);
         if (sf == FLUID_FAILED) return "";
-        fonts[id] = sf;
+        fonts[id] = sf; paths[id] = path;
         std::string out;
         if (fluid_sfont_t *s = fluid_synth_get_sfont_by_id(synth, sf)) {
             fluid_sfont_iteration_start(s);
@@ -113,15 +138,28 @@ public:
         }
         return out;
     }
-    void unload(const std::string &id) { auto f = fonts.find(id); if (synth && f != fonts.end()) { fluid_synth_sfunload(synth, f->second, 0); fonts.erase(f); } }
+    void unload(const std::string &id) { Lock g(life); auto f = fonts.find(id); if (synth && f != fonts.end()) { fluid_synth_sfunload(synth, f->second, 0); fonts.erase(f); }
+        paths.erase(id);
+        for (auto i = pins.begin(); i != pins.end();) i = std::get<0>(*i) == id ? pins.erase(i) : std::next(i);
+        for (auto i = progs.begin(); i != progs.end();) i = std::get<0>(i->second) == id ? progs.erase(i) : std::next(i);
+    }
     /* Deja un instrumento listo en memoria, para que cambiar de preset no tenga que leer el archivo */
-    bool pin(const std::string &id, int bank, int prog) { auto f = fonts.find(id); return synth && f != fonts.end() && fluid_synth_pin_preset(synth, f->second, bank, prog) == FLUID_OK; }
-    bool program(int c, const std::string &id, int bank, int prog) { auto f = fonts.find(id); return synth && f != fonts.end() && fluid_synth_program_select(synth, c, f->second, bank, prog) == FLUID_OK; }
+    bool pin(const std::string &id, int bank, int prog) {
+        Lock g(life); auto f = fonts.find(id);
+        if (!synth || f == fonts.end() || fluid_synth_pin_preset(synth, f->second, bank, prog) != FLUID_OK) return false;
+        pins.insert({id, bank, prog}); return true;
+    }
+    bool program(int c, const std::string &id, int bank, int prog) {
+        Lock g(life); auto f = fonts.find(id);
+        if (!synth || f == fonts.end() || fluid_synth_program_select(synth, c, f->second, bank, prog) != FLUID_OK) return false;
+        progs[c] = {id, bank, prog}; return true;
+    }
 
     /* ---- Notas ---- */
     /* live: canales que reciben notas nuevas. tail: canales del preset anterior, que solo reciben el término. */
     void route(int live, int tail) { this->live.store(live); this->tail.store(tail); }
     void midi(int st, int a, int b) {
+        Lock g(life);
         if (!ready.load()) return;
         const int kind = st & 0xF0, on = live.load(), off = on | tail.load();
         const bool end = kind == 0x80 || (kind == 0x90 && !b);
@@ -139,13 +177,14 @@ public:
         }
     }
     void direct(int c, int st, int a, int b) {                 // a un solo canal, para despertar capas
+        Lock g(life);
         if (!ready.load()) return;
         if (st == 0x90) fluid_synth_noteon(synth, c, a, b);
         else if (st == 0x80) fluid_synth_noteoff(synth, c, a);
         else if (st == 0xE0) fluid_synth_pitch_bend(synth, c, a | b << 7);
         else if (st == 0xB0) { if (a == 120) fluid_synth_all_sounds_off(synth, c); else fluid_synth_cc(synth, c, a, b); }
     }
-    void silence() { if (ready.load()) for (int c = 0; c < CH; c++) { fluid_synth_cc(synth, c, 64, 0); fluid_synth_all_sounds_off(synth, c); } }
+    void silence() { Lock g(life); if (ready.load()) silenceAll(); }
 
     /* ---- Mezcla ---- */
     void gain(int c, float g) { want[c].store(g); }
@@ -188,22 +227,25 @@ public:
     float meter(int i) { return peak[i].exchange(0.f); }
 
     int voices(int *perChannel) {
+        Lock g(life);
         if (!ready.load()) return 0;
         std::array<fluid_voice_t *, 257> v{}; int n = 0;
         fluid_synth_get_voicelist(synth, v.data(), 256, -1);
         for (; n < 256 && v[n]; n++) if (perChannel) { int c = fluid_voice_get_channel(v[n]); if (c >= 0 && c < CH) perChannel[c]++; }
         return n;
     }
-    float load() { return ready.load() ? float(fluid_synth_get_cpu_load(synth)) : 0.f; }
+    float load() { Lock g(life); return ready.load() ? float(fluid_synth_get_cpu_load(synth)) : 0.f; }
     float rate() const { return sr; }
 
     static constexpr float LEVEL = .5f;                        // iguala el volumen de la versión web
 private:
     static float soft(float x) { const float a = std::fabs(x); return a < .8f ? x : std::copysign(.8f + .19f * std::tanh((a - .8f) / .19f), x); }
+    void silenceAll() { for (int c = 0; c < CH; c++) { fluid_synth_cc(synth, c, 64, 0); fluid_synth_all_sounds_off(synth, c); } }
     void hit(int i, float v) { float o = peak[i].load(std::memory_order_relaxed); while (v > o && !peak[i].compare_exchange_weak(o, v)) {} }
 
     fluid_settings_t *settings = nullptr; fluid_synth_t *synth = nullptr;
-    std::mutex life; std::atomic<bool> ready{false}; std::map<std::string, int> fonts;
+    std::shared_mutex life; std::atomic<bool> ready{false}; std::map<std::string, int> fonts;
+    std::map<std::string, std::string> paths; std::set<std::tuple<std::string, int, int>> pins; std::map<int, std::tuple<std::string, int, int>> progs;
     std::atomic<int> live{0}, tail{0};
     std::array<std::atomic<float>, CH> want{}; std::array<float, CH> cur{};
     std::atomic<float> wantRev{0}, wantOut{.55f}; float curRev = 0, curOut = 0, k = .01f, sr = 48000;

@@ -42,6 +42,8 @@ public final class Principal extends Activity {
         web.setBackgroundColor(0xFF17111B);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(web);
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        Motor.equipo(numero(am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)), numero(am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)));
         Motor.abrir();
         teclados = new Teclados(this, new Teclados.Oyente() {
             @Override public void cambio() { js("globalThis.__nd?.('dev')"); }
@@ -83,6 +85,8 @@ public final class Principal extends Activity {
         }
         return new WebResourceResponse("text/plain", "utf-8", 404, "No", null, new ByteArrayInputStream(new byte[0]));
     }
+
+    private static int numero(String s) { try { return s == null ? 0 : Integer.parseInt(s); } catch (NumberFormatException e) { return 0; } }
 
     private void js(String codigo) { if (web != null) web.evaluateJavascript(codigo, null); }
 

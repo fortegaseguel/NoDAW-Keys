@@ -30,12 +30,15 @@ for (let i = 0; i < 40 && !(await ev(() => document.getElementById('start').hidd
 ok('enciende', await ev(() => document.getElementById('start').hidden), await ev(() => document.getElementById('smsg').textContent));
 await wait(800); console.log('estado', await st()); photo('2-mezclador');
 await ev(() => { NoDAWHost.midi(0x90, 60, 100); NoDAWHost.midi(0x90, 64, 100); }); await wait(300);
-let p = await peak(), s = (await st()).split(';'); ok('suena', p[0] > .02 && p[17] > .01, `canal ${p[0].toFixed(3)}, reverb ${p[16].toFixed(3)}, salida ${p[17].toFixed(3)}, voces ${s[9]}`);
+let p = await peak(), s = (await st()).split(';'); ok('suena', p[0] > .02 && p[17] > .01, `canal ${p[0].toFixed(3)}, reverb ${p[16].toFixed(3)}, salida ${p[17].toFixed(3)}, voces ${s[12]}`);
 photo('3-tocando'); console.log('estado', s.join(';'));
 await ev(() => document.getElementById('next').click()); await wait(400);
-ok('cambia de preset', await ev(() => document.getElementById('num').textContent) === '01'); s = (await st()).split(';'); ok('la nota sostenida sigue', +s[9] > 0, s[9] + ' voces');
-await ev(() => { NoDAWHost.midi(0x80, 60, 0); NoDAWHost.midi(0x80, 64, 0); }); await wait(2500); ok('las notas terminan', +(await st()).split(';')[9] === 0);
+ok('cambia de preset', await ev(() => document.getElementById('num').textContent) === '01'); s = (await st()).split(';'); ok('la nota sostenida sigue', +s[12] > 0, s[12] + ' voces');
+await ev(() => { NoDAWHost.midi(0x80, 60, 0); NoDAWHost.midi(0x80, 64, 0); }); await wait(2500); ok('las notas terminan', +(await st()).split(';')[12] === 0);
 const buf = await ev(() => [NoDAWHost.buffer(1), NoDAWHost.buffer(2000), NoDAWHost.buffer(0)]); ok('buffer ajustable', buf[1] > buf[0], buf.join(' → '));
+console.log((await ev(() => NoDAWHost.paths())).trim());
+for (const i of await ev(() => NoDAWHost.paths().split('\n').filter(Boolean).map(x => +x.split(';')[0]))) { await ev(`() => { NoDAWHost.path(${i}); NoDAWHost.midi(0x90, 60, 100); }`); await wait(500); const q = await peak(); ok(`vía ${i} suena`, q[17] > .005, q[17].toFixed(3)); await ev(() => NoDAWHost.silence()); }
+await ev(() => NoDAWHost.path(-1));
 ok('carga un SF2 propio', await ev(async () => { const m = await import('./nativo.js'), b = await (await fetch('prueba.sf2')).blob(); if (!await m.copyFile('fprueba', new File([b], 'x.sf2'))) return false; const l = m.loadSound('fprueba'); NoDAWHost.unload('fprueba'); NoDAWHost.fileDelete('fprueba'); return l.length === 5; }));
 ok('rechaza un archivo dañado', await ev(async () => { const m = await import('./nativo.js'); await m.copyFile('fmalo', new File(['nada'], 'x.sf2')); const l = m.loadSound('fmalo'); NoDAWHost.fileDelete('fmalo'); return l.length === 0; }));
 await ev(() => document.getElementById('bset').click()); await wait(500); photo('4-ajustes'); console.log('ajustes', await ev(() => ['bufv', 'bufr', 'lat', 'ver'].map(i => document.getElementById(i).textContent).join(' | ')));

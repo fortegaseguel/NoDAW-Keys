@@ -1,4 +1,6 @@
-Primera APK de prueba. Misma pantalla que la versión web, con el sonido y el MIDI manejados directo por Android para bajar la latencia.
+**Novedades de la 0.1.1:** la app prueba todas las vías de audio del teléfono y usa la más rápida. En Ajustes se puede comparar cada una de oído.
+
+Misma pantalla que la versión web, con el sonido y el MIDI manejados directo por Android para bajar la latencia.
 
 **Instalar:** descarga el archivo `.apk` desde el teléfono, ábrelo y permite instalar apps de este origen. Requiere Android 8 o superior.
 
@@ -8,7 +10,7 @@ Primera APK de prueba. Misma pantalla que la versión web, con el sonido y el MI
 - El buffer se ajusta en vivo, sin reiniciar el audio.
 - Los volúmenes de los presets se pueden comparar yendo y viniendo, y se guardan todos juntos.
 
-Probada en Android 12, 14 y 15 emulados. Falta medir la latencia en teléfonos reales con teclado USB. En una prueba con Android 14, el sistema cerró la app mientras estaba en segundo plano.
+Probada en Android 12, 14 y 15 emulados. En un teléfono real con Android 13 funcionó, aunque por la vía normal de audio; esta versión busca la rápida. En una prueba con Android 14, el sistema cerró la app mientras estaba en segundo plano.
 
 **Límites de esta versión**
 - Acepta SF2, todavía no SF3.

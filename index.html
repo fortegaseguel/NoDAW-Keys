@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#17111b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='2' fill='%23ff6a5c'/%3E%3C/svg%3E">
 <title>NoDAW Keys</title>
-<link rel="stylesheet" href="estilo.css?v=12">
+<link rel="stylesheet" href="estilo.css?v=13">
 <link rel="manifest" href="app.webmanifest"></head><body>
 <header>
   <div id="left"><button id="bcur" title="Abrir presets"><b id="num">00</b><span id="cname"></span><small id="dev" class="off">Sin teclado</small></button>
@@ -88,6 +88,7 @@
   <div id="bufbox"><button id="bdn" aria-label="Bajar el buffer">−</button><input type="range" id="buf" aria-label="Tamaño del buffer"><button id="bup" aria-label="Subir el buffer">+</button><button id="bauto">Auto</button></div>
   <p><b id="bufv"></b><br><span class="dim" id="bufr"></span></p>
   <p class="dim" id="bufhelp">A la izquierda responde antes. Si escuchas crujidos, súbelo de a un punto hasta que desaparezcan. Con cada cambio el audio se reinicia.</p>
+  <div id="pathbox" hidden><label for="path">Vía de audio</label><select id="path"></select><p class="dim" id="pathm"></p></div>
   <dl><div><dt>Teclado</dt><dd id="dev2">Sin teclado</dd></div><div><dt>Retardo estimado</dt><dd id="lat">–</dd></div><div><dt>Espera MIDI</dt><dd id="wait">–</dd></div><div><dt>Voces sonando</dt><dd id="voc">0</dd></div><div><dt>Cortes de audio</dt><dd id="cut">–</dd></div><div><dt>Última nota</dt><dd id="note">–</dd></div></dl>
   <p class="dim"><b>Parar notas</b> apaga de golpe todas las notas. Sirve si una queda pegada, por ejemplo al soltarse el cable.</p>
   <div class="row"><button id="full">Pantalla completa</button><button id="load">Exigir 10 s</button><button id="copy">Copiar resultado</button></div>
@@ -95,4 +96,4 @@
   <p class="dim">Tus sonidos se guardan solo en este dispositivo. <span id="ver">Motor: </span><a id="eng" href="https://github.com/spessasus/spessasynth_lib">spessasynth_lib</a>.</p>
   <div class="row"><button class="pri" data-close>Listo</button></div>
 </dialog>
-<script type="module" src="app.js?v=15"></script></body></html>
+<script type="module" src="app.js?v=16"></script></body></html>

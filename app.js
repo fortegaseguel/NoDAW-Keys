@@ -1,4 +1,4 @@
-import { host, native, NativeSynth, meter as nativeMeter, status, refresh, loadSound, copyFile } from './nativo.js';
+import { host, native, NativeSynth, meter as nativeMeter, status, refresh, paths, loadSound, copyFile } from './nativo.js';
 const { WorkletSynthesizer } = native ? {} : await import('./spessasynth_lib.js');
 
 const $ = id => document.getElementById(id);
@@ -255,6 +255,7 @@ async function bootNative() {
     const s = refresh();
     if (!s.burst) throw new Error('Android no entregó una salida de audio. Cierra otras apps de sonido y vuelve a intentar.');
     synth = new NativeSynth();
+    if (S.path) { const x = paths().find(q => q.key === S.path); if (x) { host.path(x.i); Object.assign(s, refresh()); } }
     ctx = { state: 'running', sampleRate: s.rate, resume() {} };
     ctxRate = s.rate; BLOCK = s.burst; MAXBUF = Math.max(s.burst * 4, Math.min(s.cap, 4096));
     host.buffer(bsize || 0); setRoom(room);
@@ -830,6 +831,20 @@ function modeButtons() {
   $('bauto').setAttribute('aria-pressed', !bsize);
 }
 let bufT = 0;
+/* Vía de audio: la app elige la más rápida, pero se puede comparar de oído */
+function drawPaths() {
+  if (!native) return;
+  const list = paths(), best = list.find(x => x.best);
+  $('path').replaceChildren(new Option(`Automática: ${best?.text ?? ''}`, '', false, !S.path), ...list.map(x => new Option(x.text, x.key, false, x.key === S.path)));
+  const s = refresh(), out = host.output(s.dev);
+  $('pathm').textContent = out === 'Bluetooth' ? 'Estás saliendo por Bluetooth, que agrega mucho retardo. Usa el jack.' : s.fast || s.exclusive ? 'Tienes la vía rápida de Android.' : 'Android está dando la vía normal. Prueba apagando Dolby Atmos o las mejoras de sonido del teléfono.';
+}
+$('path').onchange = e => {
+  S.path = e.target.value || null; save(); panic();
+  const x = paths().find(q => q.key === S.path); host.path(x ? x.i : -1);
+  const s = refresh(); ctxRate = s.rate; BLOCK = s.burst || BLOCK; MAXBUF = Math.max(BLOCK * 4, Math.min(s.cap, 4096));
+  if (bsize) host.buffer(bsize); refresh(); modeButtons(); drawPaths(); zero();
+};
 function setBuf(n, wait) {
   bsize = n && Math.min(MAXBUF, Math.max(BLOCK, n)); save();
   if (native) { host.buffer(bsize || 0); refresh(); applied = bsize; return modeButtons(); }   // sin reiniciar
@@ -878,14 +893,14 @@ function report() {
   const w = median(waits), o = outMs();
   $('out').hidden = false;
   return $('out').value = ['NODAW KEYS: PRUEBA DE LATENCIA', 'Buffer: ' + (bsize ? bsize + ' muestras' : 'automático') + `, real ${realBuf()}`, 'Salida estimada: ' + (o ? o.toFixed(1) + ' ms' : 'sin dato'),
-    'Espera MIDI: ' + (w == null ? 'sin dato' : w.toFixed(1) + ' ms'), 'Audio: ' + (ctx ? ctx.sampleRate + ' Hz' : 'apagado'),
-    'Exigencia: ' + last, 'Teclado: ' + $('dev').textContent, ...(native ? [`APK ${host.version()}: ráfaga ${status().burst}, ${status().exclusive ? 'exclusivo' : 'compartido'}, ${status().aaudio ? 'AAudio' : 'OpenSL'}, CPU ${status().load} %`] : []), 'Navegador: ' + navigator.userAgent].join('\n');
+    'Espera MIDI: ' + (native ? 'directo al motor' : w == null ? 'sin dato' : w.toFixed(1) + ' ms'), 'Audio: ' + (ctx ? ctx.sampleRate + ' Hz' : 'apagado'),
+    'Exigencia: ' + last, 'Teclado: ' + $('dev').textContent, ...(native ? [`APK ${host.version()}: ráfaga ${status().burst}, ${status().exclusive ? 'exclusivo' : 'compartido'}, ${status().fast ? 'vía rápida' : 'vía normal'}, CPU ${status().load} %, sale por ${host.output(status().dev) || '?'}`, 'Vías: ' + paths().map(x => (x.i === status().path ? '>' : '') + x.text).join(' | ')] : []), 'Navegador: ' + navigator.userAgent].join('\n');
 }
 $('copy').onclick = async () => { const t = report(); try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copiado'; setTimeout(() => { $('copy').textContent = 'Copiar resultado'; }, 1500); } catch { $('out').select(); } };
 // Pantalla completa y horizontal, aunque el giro automático esté apagado (Chrome en Android)
 const wide = async () => { if (native) return; try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); await screen.orientation?.lock?.('landscape'); } catch { /* opcional */ } };
 $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : wide();
-$('bset').onclick = () => { library(); modeButtons(); $('dset').showModal(); };
+$('bset').onclick = () => { library(); modeButtons(); drawPaths(); $('dset').showModal(); };
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
 $('panic').onclick = panic;
 
@@ -927,7 +942,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) panic
 document.addEventListener('contextmenu', e => e.preventDefault());
 if (native) {
   document.querySelector('.file span').textContent = 'Cargar desde el teléfono (SF2)';
-  $('full').hidden = true; $('bufhelp').textContent = 'A la izquierda responde antes. Si escuchas crujidos, súbelo de a un punto hasta que desaparezcan.';
+  $('full').hidden = true; $('pathbox').hidden = false; $('wait').parentNode.hidden = true; $('bufhelp').textContent = 'A la izquierda responde antes. Si escuchas crujidos, súbelo de a un punto hasta que desaparezcan.';
   $('ver').textContent = `Versión ${host.version()} para Android. Motor: `; $('eng').textContent = 'FluidSynth y Oboe'; $('eng').href = 'https://github.com/fortegaseguel/NoDAW-Keys';
   globalThis.__back = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); d?.close(); return !!d; };
 }

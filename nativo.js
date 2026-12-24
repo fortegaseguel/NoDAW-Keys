@@ -3,10 +3,10 @@
 export const host = globalThis.NoDAWHost ?? null;
 export const native = !!host;
 
-let st = { burst: 0, buf: 0, cap: 0, rate: 48000, lat: 0, cuts: 0, exclusive: false, aaudio: false, load: 0, voices: 0, ch: Array(16).fill(0) };
+let st = { burst: 0, buf: 0, cap: 0, rate: 48000, lat: 0, cuts: 0, fast: false, path: -1, dev: 0, exclusive: false, aaudio: false, load: 0, voices: 0, ch: Array(16).fill(0) };
 export function refresh() {
-  const [burst, buf, cap, rate, lat, cuts, ex, aa, load, voices, ch] = host.status().split(';');
-  st = { burst: +burst, buf: +buf, cap: +cap, rate: +rate || 48000, lat: +lat, cuts: +cuts, exclusive: ex === '1', aaudio: aa === '1', load: +load, voices: +voices, ch: ch.split(',').map(Number) };
+  const [burst, buf, cap, rate, lat, cuts, ex, aa, fast, path, dev, load, voices, ch] = host.status().split(';');
+  st = { burst: +burst, buf: +buf, cap: +cap, rate: +rate || 48000, lat: +lat, cuts: +cuts, fast: fast === '1', path: +path, dev: +dev, exclusive: ex === '1', aaudio: aa === '1', load: +load, voices: +voices, ch: ch.split(',').map(Number) };
   return st;
 }
 export const status = () => st;
@@ -33,6 +33,12 @@ export class NativeSynth {
   connectChannel() {}
   disconnectChannel() {}
 }
+
+/* Vías de audio que ofrece el teléfono */
+export const paths = () => host.paths().split('\n').filter(Boolean).map(l => {
+  const [i, rate, burst, fast, ex, use, bits, api, best] = l.split(';'), ms = (burst / rate * 1000).toFixed(1).replace('.', ',');
+  return { i: +i, best: best === '1', key: [api, rate, use, bits].join(), text: `${ms} ms${ex === '1' ? ', exclusiva' : ''}${fast === '1' ? ', rápida' : ''} · ${api} ${use} ${rate / 1000} kHz ${bits} bits` };
+});
 
 /* Instrumentos de un sonido ya copiado al dispositivo */
 export const loadSound = id => host.load(id).split('\n').filter(Boolean).map(l => { const [bank, prog, name] = l.split('\t'); return { name: name.trim() || `Instrumento ${+prog + 1}`, bank: +bank, prog: +prog }; });
