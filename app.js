@@ -63,7 +63,7 @@ const strips = [...layers, rev, master];
 let room = S.room ?? 1;
 // Buffer de audio en muestras; null = automático. Convierte los tres niveles de la versión anterior.
 let bsize = S.buf !== undefined ? S.buf : ({ 0: 128, 2: 1920 })[S.mode] ?? null, applied = bsize, nch = S.nch === 5 ? 5 : 4;
-let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, had = 0, last = 'sin hacer', editing = null;
+let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, last = 'sin hacer', editing = null;
 let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan
 const held = new Map(), sus = new Map(), ctl = {}; let pedal = 0, bend = 8192;
 const save = () => { S.buf = bsize; S.nch = nch; S.room = room; try { localStorage.nodaw2 = JSON.stringify(S); } catch { /* sin guardado */ } };
@@ -230,6 +230,8 @@ async function boot() {
     if (!isSecureContext || !window.AudioWorkletNode) throw new Error('Abre esta página por HTTPS en Chrome.');
     if (ctx) { synth?.destroy(); await ctx.close(); ctx = synth = out1 = revOut = null; pool.clear(); tails.clear(); grp = 0; }
     const c = ctx = new AudioContext({ latencyHint: bsize ? bsize / (ctxRate || 48000) : 'interactive' });
+    // Otra app o una llamada puede detener el audio
+    c.onstatechange = () => { if (c !== ctx || busy || document.hidden || c.state === 'running') return; notice(true, 'El audio se detuvo', 'Toca aquí para reanudarlo.'); };
     ctxRate = c.sampleRate;
     await c.resume();
     await c.audioWorklet.addModule('spessasynth_processor.min.js');
@@ -349,14 +351,51 @@ async function connect() {
   }
   scan();
 }
+/* Conexión del teclado: avisa si se pierde y se recupera sola al volver */
+const known = new Map();                   // id -> nombre de lo que está conectado
+const lost = new Set(); let alertT = 0;
+const title = names => { const n = [...new Set(names)]; return n[0] + (n.length > 1 ? ` y ${n.length - 1} más` : ''); };
+const plugged = access => [...access.inputs.values()].filter(p => p.state === 'connected');
 function scan() {
-  const ins = [...midi.inputs.values()].filter(p => p.state === 'connected');
+  const ins = plugged(midi), now = new Set(ins.map(p => p.id ?? p.name));
   ins.forEach(p => { p.onmidimessage = onMidi; });
-  if (ins.length < had) panic();
-  had = ins.length;
-  $('dev').textContent = ins.length ? ins.map(p => p.name || 'Teclado MIDI').join(', ') : 'Sin teclado';
+  let gone = false, back = false;
+  for (const [id, name] of known) if (!now.has(id)) { known.delete(id); lost.add(name); gone = true; }
+  for (const p of ins) { const id = p.id ?? p.name; if (!known.has(id)) { const name = p.name || 'Teclado MIDI'; known.set(id, name); lost.delete(name); back = true; } }
+  if (gone) panic();                       // evita que quede una nota pegada
+  $('dev').textContent = ins.length ? title(known.values()) : lost.size ? 'Desconectado' : 'Sin teclado';
   $('dev').className = ins.length ? '' : 'off'; $('dev2').textContent = $('dev').textContent;
+  clearTimeout(alertT);                    // un teclado puede tener varios puertos: se avisa una sola vez
+  alertT = setTimeout(() => {
+    if (lost.size) { if (gone || !$('alert').classList.contains('bad')) navigator.vibrate?.([120, 80, 120]); notice(true, `Se desconectó ${title(lost)}`, 'Revisa el cable. Se reconecta solo.'); }
+    else if (back) notice(false, `${title(known.values())} conectado`, '');
+  }, 250);
 }
+let noticeT = 0;
+function notice(bad, text, more) {
+  const a = $('alert'); clearTimeout(noticeT);
+  $('alertt').textContent = text; $('alertm').textContent = more; a.className = bad ? 'bad' : 'good';
+  document.body.classList.toggle('down', bad);
+  try { a.hidePopover(); } catch { /* no estaba visible */ }
+  try { a.showPopover(); } catch { a.classList.add('nopop'); }
+  if (!bad) noticeT = setTimeout(quiet1, 2500);
+}
+function quiet1() { document.body.classList.remove('down'); $('alert').classList.remove('nopop'); try { $('alert').hidePopover(); } catch { /* ya oculto */ } }
+$('alert').onclick = () => { lost.clear(); quiet1(); if (ctx?.state !== 'running') ctx?.resume(); };
+/* Revisión propia cada 3 segundos, por si el navegador no informa el cambio */
+let checking = false;
+setInterval(async () => {
+  if (!midi || checking || document.hidden) return;
+  checking = true;
+  try {
+    const fresh = await navigator.requestMIDIAccess({ sysex: false }), ids = a => plugged(a).map(p => p.id ?? p.name).sort().join();
+    if (ids(fresh) !== [...known.keys()].sort().join()) {
+      midi.onstatechange = null; for (const p of midi.inputs.values()) p.onmidimessage = null;   // sin esto llegaría cada nota dos veces
+      midi = fresh; midi.onstatechange = scan; scan();
+    }
+  } catch { /* se reintenta en la próxima vuelta */ }
+  checking = false;
+}, 3000);
 function onMidi(e) {
   const [s, a = 0, b = 0] = e.data;
   if (s >= 0xF0) return;
