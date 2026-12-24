@@ -20,7 +20,7 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 - Arrastra el nombre de un canal sobre otro para intercambiarlos.
 - Los sonidos de cada canal se guardan solos. Los niveles, los mutes, la reverb y el volumen se guardan con **Guardar**. **Solo** es momentáneo.
 - Las notas sostenidas al cambiar terminan con el sonido anterior.
-- **Parar notas** apaga de golpe todas las notas, por si una queda pegada.
+- **Stop** apaga de golpe todas las notas, por si una queda pegada.
 
 El fader **Volumen** es el de cada preset: sirve para emparejar de oído los presets entre sí. Mientras comparas, los volúmenes que muevas se conservan al ir y volver entre presets (el pad muestra un punto blanco); **Guardar** los guarda todos juntos. Al cerrar la app sin guardar, se descartan. El volumen general se ajusta en el dispositivo o en la mesa.
 
