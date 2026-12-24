@@ -13,18 +13,18 @@ Convierte un controlador MIDI vacío en un teclado completo, desde el celular y 
 
 ## Presets y pads
 
-- Hay 100 posiciones, del 00 al 99. Las flechas de las orillas recorren las que están en uso.
-- Para crear uno: toca el número, elige una posición vacía, **Nuevo preset**, y carga un sonido en cada canal desde ese mismo panel. Puedes elegir varios archivos a la vez.
-- Los 4 pads de arriba cargan un preset completo con un toque. Mantén apretado un pad para elegir cuál carga, o arrástralo sobre otro para cambiar el orden.
-- Toca el número para abrir la lista: ahí nombras, eliges color, copias, eliminas y arrastras presets a otro número. Para asignar, elige un preset y toca el pad donde lo quieres.
+- Hay 100 presets, del 00 al 99, y cada uno tiene cuatro variantes: A, B, C y D. Los 4 pads de arriba cargan las variantes del preset actual.
+- Las flechas de las orillas pasan al preset vecino y conservan la variante. Si no existe, cargan la primera disponible.
+- Para crear: toca el número, elige un puesto libre y **Crear variante**. Ahí mismo nombras, eliges color y cargas los sonidos.
+- Mantén apretado un pad para editarlo, o arrástralo sobre otro para cambiar el orden. En la lista puedes mover variantes, o el preset completo desde su número.
 - Arrastra el nombre de un canal sobre otro para intercambiarlos.
 - Los sonidos de cada canal se guardan solos. Los niveles, los mutes, la reverb y el volumen se guardan con **Guardar**. **Solo** es momentáneo.
-- Las notas sostenidas al cambiar terminan con el sonido anterior.
+- Al cambiar, lo anterior se desvanece en unos 2 segundos, como los trails de una pedalera.
 - **Stop** apaga de golpe todas las notas, por si una queda pegada.
 
-El fader **Volumen** es el de cada preset: sirve para emparejar de oído los presets entre sí. Mientras comparas, los volúmenes que muevas se conservan al ir y volver entre presets (el pad muestra un punto blanco); **Guardar** los guarda todos juntos. Al cerrar la app sin guardar, se descartan. El volumen general se ajusta en el dispositivo o en la mesa.
+El fader **Volumen** es el de cada variante: sirve para emparejar de oído las variantes entre sí. Mientras comparas, los volúmenes que muevas se conservan al ir y volver entre ellas (el pad muestra un punto blanco); **Guardar** los guarda todos juntos. Al cerrar la app sin guardar, se descartan. El botón **EQ** abre el ecualizador paramétrico de tres puntos y el nivel general, que valen para todos los presets.
 
-La reverb tiene su propio fader junto al volumen. Toca su nombre para elegir sala, salón o catedral.
+La reverb tiene su propio fader junto al volumen. Toca su nombre para elegir Room, Hall o Cathedral.
 
 El nombre del teclado conectado se ve bajo el preset. Si se desconecta, aparece un aviso rojo, se apagan las notas y se reconecta solo al volver el cable.
 

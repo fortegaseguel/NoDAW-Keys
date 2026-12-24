@@ -1,4 +1,4 @@
-**Novedades de la 0.1.3:** el EQ general ahora es un paramétrico de tres puntos (Bajo, Medio y Agudo) que se arrastran sobre la curva. La reverb usa los nombres Room, Hall y Cathedral.
+**Novedades de la 0.1.4:** cada preset (00 a 99) tiene cuatro variantes, A, B, C y D, que son los pads de arriba. Las flechas cambian de preset. Incluye el EQ paramétrico de tres puntos y los nombres Room, Hall y Cathedral. Tus presets anteriores se agrupan de a cuatro, partiendo por los que tenías en los pads. En Ajustes ahora puedes usar 3, 4 o 5 canales.
 
 Misma pantalla que la versión web, con el sonido y el MIDI manejados directo por Android para bajar la latencia.
 

@@ -17,7 +17,7 @@ if (process.argv[2] === 'regreso') {
   if (!(await ev(() => document.getElementById('start').hidden))) {
     await ev(() => document.getElementById('on').click());
     for (let i = 0; i < 40 && !(await ev(() => document.getElementById('start').hidden)); i++) await wait(500);
-    ok('reabre en el último preset', await ev(() => document.getElementById('num').textContent === '01'));
+    ok('reabre en el último preset', await ev(() => document.querySelector('#quick [aria-pressed=true] b').textContent === 'B'));
     await wait(600);
   }
   await ev(() => NoDAWHost.midi(0x90, 60, 100)); await wait(400);
@@ -32,8 +32,8 @@ await wait(800); console.log('estado', await st()); photo('2-mezclador');
 await ev(() => { NoDAWHost.midi(0x90, 60, 100); NoDAWHost.midi(0x90, 64, 100); }); await wait(300);
 let p = await peak(), s = (await st()).split(';'); ok('suena', p[0] > .02 && p[17] > .01, `canal ${p[0].toFixed(3)}, reverb ${p[16].toFixed(3)}, salida ${p[17].toFixed(3)}, voces ${s[12]}`);
 photo('3-tocando'); console.log('estado', s.join(';'));
-await ev(() => document.getElementById('next').click()); await wait(400);
-ok('cambia de preset', await ev(() => document.getElementById('num').textContent) === '01'); s = (await st()).split(';'); ok('la nota sostenida sigue', +s[12] > 0, s[12] + ' voces');
+await ev(() => document.querySelectorAll('#quick .q')[1].click()); await wait(400);
+ok('cambia de preset', await ev(() => document.querySelector('#quick [aria-pressed=true] b').textContent) === 'B'); s = (await st()).split(';'); ok('la nota sostenida sigue', +s[12] > 0, s[12] + ' voces');
 await ev(() => { NoDAWHost.midi(0x80, 60, 0); NoDAWHost.midi(0x80, 64, 0); }); await wait(2500); ok('las notas terminan', +(await st()).split(';')[12] === 0);
 const buf = await ev(() => [NoDAWHost.buffer(1), NoDAWHost.buffer(2000), NoDAWHost.buffer(0)]); ok('buffer ajustable', buf[1] > buf[0], buf.join(' → '));
 console.log((await ev(() => NoDAWHost.paths())).trim());

@@ -11,7 +11,8 @@ const label = t => t === 'Organo' ? 'Órgano' : t;
 const NAMES = ['Do','Do#','Re','Re#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
 const COLORS = ['#ff6a5c', '#ffc857', '#74dcc4', '#6db8ff', '#c79bff'];
 const HUES = [['Coral', '#ff6a5c'], ['Naranjo', '#ff9f45'], ['Amarillo', '#ffd24d'], ['Verde', '#8fd14f'], ['Menta', '#4fd1b5'], ['Azul', '#5aa9ff'], ['Violeta', '#a98bff'], ['Rosado', '#ff8fc7']];
-const SLOTS = 100;               // presets del 00 al 99
+const BANKN = 100, ABC = 'ABCD';  // presets del 00 al 99, cada uno con cuatro variantes
+// Cada variante vive en un puesto fijo: slot = preset * 4 + variante
 const BUILTIN = ['Piano', 'Cuerdas', 'Pad', 'Campanas', 'Organo'];
 
 /* Escala del fader: posición 0..1 a decibeles */
@@ -42,7 +43,7 @@ if (!S?.scenes?.length) {
   S = { mode: old?.mode, nch: old?.nch ?? 4, master: old?.master ?? .8, scenes: factory() };
   // Conserva la mezcla armada en la versión anterior como primer preset
   if (old?.ch) S.scenes.unshift(scene('Mi mezcla', old.ch.map((c, i) => ({ ...chan(c.want || BUILTIN[i], c.pos ?? 0), mute: !!c.mute }))));
-  S.quick = S.scenes.slice(0, 4).map(x => x.id); S.cur = S.scenes[0].id;
+  S.names = { 0: 'Demo' }; S.cur = S.scenes[0].id;
 } else old = null;
 // El master es el volumen de cada preset (antes era uno solo para todos)
 S.scenes.forEach(x => { x.rev ??= { pos: .6, mute: false }; x.vol ??= { pos: S.master ?? .8, mute: false }; });
@@ -52,9 +53,16 @@ const sort = () => S.scenes.sort((a, b) => a.slot - b.slot);
 sort();
 const at = n => S.scenes.find(x => x.slot === n);
 const two = n => String(n).padStart(2, '0');
+const code = slot => two(slot >> 2) + ' ' + ABC[slot & 3];
 const byId = id => S.scenes.find(x => x.id === id);
 const cur = () => byId(S.cur) || S.scenes[0];
-const num = sc => two(sc.slot);
+const num = sc => code(sc.slot);
+S.names ??= {};                            // nombre de cada preset; el de las variantes va en cada una
+if (S.quick) {                             // antes los pads eran accesos sueltos: pasan a ser las variantes del preset 00
+  S.quick.forEach((id, k) => { const x = byId(id), y = at(k); if (!x) return; if (y) y.slot = x.slot; x.slot = k; });
+  delete S.quick; sort();
+}
+const bank = () => cur().slot >> 2, mates = b => [0, 1, 2, 3].map(k => at(b * 4 + k));
 
 const layers = COLORS.map((c, i) => ({ i, c, ...cur().ch[i], inst: null, g: 0, awake: false }));
 const master = { c: '#fff', ...cur().vol, master: true };
@@ -62,7 +70,7 @@ const rev = { c: '#ff9fd0', ...cur().rev, fx: true };
 const strips = [...layers, rev, master];
 let room = S.room ?? 1;
 // Buffer de audio en muestras; null = automático. Convierte los tres niveles de la versión anterior.
-let bsize = S.buf !== undefined ? S.buf : ({ 0: 128, 2: 1920 })[S.mode] ?? null, applied = bsize, nch = S.nch === 5 ? 5 : 4;
+let bsize = S.buf !== undefined ? S.buf : ({ 0: 128, 2: 1920 })[S.mode] ?? null, applied = bsize, nch = [3, 4, 5].includes(S.nch) ? S.nch : 4;
 let ctx, synth, out1, midi, busy = false, oct = 48, waits = [], builtin, stress = 0, cut0 = 0, last = 'sin hacer', editing = null;
 let grp = 0; const tails = new Map();      // grupos anteriores que todavía suenan: cuándo se dejaron y con qué nivel
 const TRAIL = 2200;              // al cambiar de preset, lo anterior se desvanece en estos milisegundos, como los trails de una pedalera
@@ -266,7 +274,7 @@ async function bootNative() {
     layers.forEach(l => { l.an = nativeMeter(() => ch(l)); }); rev.an = nativeMeter(16); master.an = nativeMeter(17);
     await ensure('inc'); await loadLibrary();
     // Deja en memoria los instrumentos de los presets, partiendo por el actual y los pads
-    const order = [...new Set([cur(), ...S.quick.map(byId).filter(Boolean), ...S.scenes])];
+    const order = [...new Set([cur(), ...mates(bank()).filter(Boolean), ...S.scenes])];
     const list = order.flatMap(sc => sc.ch.filter(c => c.snd)), sizes = new Map(), limit = (navigator.deviceMemory || 4) * 150 * 1048576;
     let k = 0;
     for (const c of list) {
@@ -316,7 +324,7 @@ async function boot() {
     await loadLibrary();
     // Se carga todo lo que quepa antes de tocar: leer un SF2 grande en vivo puede cortar el audio
     const i = S.scenes.indexOf(cur()), n = S.scenes.length;
-    const order = [cur(), S.scenes[(i + 1) % n], S.scenes[(i + n - 1) % n], ...S.quick.map(byId).filter(Boolean), ...S.scenes];
+    const order = [cur(), S.scenes[(i + 1) % n], S.scenes[(i + n - 1) % n], ...mates(bank()).filter(Boolean), ...S.scenes];
     const ids = [...new Set(order.flatMap(x => [...needs(x)]))].filter(x => x !== 'inc'), must = needs(cur());
     let k = 0;
     for (const id of ids) {
@@ -435,7 +443,12 @@ async function change(sc) {
   routeSync();
   names(); save();
 }
-const step = d => { const n = S.scenes.length, i = S.scenes.indexOf(byId(wantId) || cur()); go(S.scenes[(i + d + n) % n].id); };
+/* Flechas: van al preset vecino en uso y conservan la variante si existe */
+function step(d) {
+  const from = (byId(wantId) || cur()).slot, all = [...new Set(S.scenes.map(x => x.slot >> 2))], i = all.indexOf(from >> 2);
+  if (all.length < 2) return say('Por ahora solo hay un preset. Toca su número para crear otro.');
+  const m = mates(all[(i + d + all.length) % all.length]); go((m[from & 3] || m.find(Boolean)).id);
+}
 /* Los sonidos se guardan solos; los niveles y mutes, solo con Guardar */
 const keepSound = l => { const c = cur().ch[l.i]; c.snd = l.snd; c.want = l.want; save(); };
 const dirty = () => [...strips].some(l => { const c = l.fx ? cur().rev : l.master ? cur().vol : cur().ch[l.i]; return Math.abs(c.pos - l.pos) > .001 || c.mute !== l.mute; });
@@ -443,7 +456,7 @@ function store() { layers.forEach(l => { const c = cur().ch[l.i]; c.pos = l.pos;
   trial.delete(cur().id); const n = trial.size;
   for (const [id, v] of trial) { const x = byId(id); if (x) x.vol = v; }
   trial.clear(); save(); head();
-  say(n ? `Guardado ${num(cur())} y el volumen de ${n} preset${n > 1 ? 's' : ''} más.` : `Niveles guardados en ${num(cur())}.`);
+  say(n ? `Guardado ${num(cur())} y el volumen de ${n} variante${n > 1 ? 's' : ''} más.` : `Niveles guardados en ${num(cur())}.`);
 }
 
 /* ---------- Notas ---------- */
@@ -686,54 +699,33 @@ function draggable(node, sel, drop, hold) {
 
 /* ---------- Barra de presets ---------- */
 const hue = sc => HUES[sc?.hue ?? 0][1];
-function assign(k, id) {                   // si ya estaba en otro botón, se intercambian
-  const j = S.quick.indexOf(id);
-  if (id && j >= 0) S.quick[j] = S.quick[k];
-  S.quick[k] = id; save(); head(); if ($('dpre').open) list();
-}
+/* Lleva un preset o variante a otro puesto; si está ocupado, se intercambian */
+function moveTo(from, to) { const x = at(from), y = at(to); if (x) x.slot = to; if (y) y.slot = from; sort(); save(); head(); }
 let quickGone;
-/* Botones de acceso rápido: los mismos en la barra y en la ventana de presets */
+/* Pads: las cuatro variantes del preset actual */
 function drawQuick() {
   quickGone?.abort(); quickGone = new AbortController();
-  for (const box of [$('quick'), $('dq')]) box.replaceChildren(...[0, 1, 2, 3].map(k => {
-    const q = byId(S.quick[k]), b = el('button', 'q' + (q ? '' : ' free')); b.dataset.q = k; b.gone = quickGone;
-    el('b', '', b).textContent = q ? num(q) : '+'; el('span', '', b).textContent = q ? q.name : 'Libre';
+  const b0 = bank() * 4;
+  $('quick').replaceChildren(...mates(bank()).map((q, k) => {
+    const b = el('button', 'q' + (q ? '' : ' free')); b.dataset.q = k; b.gone = quickGone;
+    el('b', '', b).textContent = ABC[k]; el('span', '', b).textContent = q ? q.name : 'Libre';
     b.style.setProperty('--c', q ? hue(q) : '#5b4a62'); b.setAttribute('aria-pressed', q === cur());
-    b.setAttribute('aria-label', `Pad ${k + 1}: ` + (q ? `${num(q)} ${q.name}` : 'libre'));
-    b.onclick = () => {
-      if (box === $('dq')) { const x = at(pick); if (x) assign(k, S.quick[k] === x.id ? null : x.id); return; }   // en la ventana, tocar asigna
-      if (q) go(q.id); else openAsg(k);
-    };
-    if (q) draggable(b, '.q', o => { if (o) assign(+o.dataset.q, q.id); else if (box === $('dq')) { S.quick[k] = null; save(); head(); list(); } }, box === $('quick') ? () => openAsg(k) : null);
+    b.setAttribute('aria-label', `Variante ${ABC[k]}: ` + (q ? q.name : 'libre'));
+    b.onclick = () => { if (q) go(q.id); else openPre(b0 + k); };
+    if (q) draggable(b, '.q', o => { if (o) moveTo(b0 + k, b0 + +o.dataset.q); }, () => openPre(b0 + k));
     return b;
   }));
 }
-/* Menú del pad: elegir qué preset carga */
-function openAsg(k) {
-  $('asgt').textContent = 'Pad ' + (k + 1);
-  $('asgl').replaceChildren(...S.scenes.map(x => {
-    const b = el('button', 'ar'); b.style.setProperty('--c', hue(x)); b.setAttribute('aria-pressed', S.quick[k] === x.id);
-    el('b', '', b).textContent = num(x); el('span', '', b).textContent = x.name;
-    el('small', '', b).textContent = x.ch.slice(0, nch).filter(c => c.snd && c.pos > 0 && !c.mute).map(c => label(c.want)).join(' + ') || 'Sin capas activas';
-    b.onclick = () => { assign(k, x.id); $('dasg').close(); };
-    return b;
-  }));
-  $('asgn').hidden = !S.quick[k];
-  $('asgn').onclick = () => { S.quick[k] = null; save(); head(); $('dasg').close(); };
-  if (!$('dasg').open) $('dasg').showModal();
-  $('asgl').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'center' });
-}
-$('asgp').onclick = () => { $('dasg').close(); openPre(); };
 let drawn = '';
 function head() {
   const c = cur();
-  $('num').textContent = num(c); $('cname').textContent = c.name; $('num').style.color = hue(c);
-  const wait = S.quick.map(id => !!id && (id === c.id ? !same(master, c.vol) : trial.has(id)));
+  $('num').textContent = two(bank()); $('cname').textContent = S.names[bank()] || c.name; $('num').style.color = hue(c);
+  const ms = mates(bank()), wait = ms.map(x => !!x && (x === c ? !same(master, c.vol) : trial.has(x.id)));
   const count = [...trial.keys()].filter(id => id !== c.id && byId(id)).length + (dirty() ? 1 : 0);
   $('store').disabled = !count; $('store').textContent = count > 1 ? `Guardar ${count}` : 'Guardar';
-  const key = JSON.stringify([S.cur, S.quick.map(id => { const q = byId(id); return q && [q.slot, q.name, q.hue]; })]);
+  const key = JSON.stringify([S.cur, ms.map(q => q && [q.slot, q.name, q.hue])]);
   if (key !== drawn && !lifted) { drawn = key; drawQuick(); }
-  for (const box of [$('quick'), $('dq')]) [...box.children].forEach((b, k) => b.classList.toggle('pend', wait[k]));
+  [...$('quick').children].forEach((b, k) => b.classList.toggle('pend', wait[k]));
 }
 $('prev').onclick = () => step(-1); $('next').onclick = () => step(1); $('store').onclick = store;
 
@@ -743,30 +735,35 @@ function twice(b, text, fn) {
   b.onclick = () => { if (t) { clearTimeout(t); t = 0; b.textContent = text; fn(); } else { b.textContent = '¿Seguro? Toca otra vez'; t = setTimeout(() => { t = 0; b.textContent = text; }, 2500); } };
 }
 
-/* ---------- Ventana de presets: 00 a 99 ---------- */
+/* ---------- Ventana de presets: una fila por preset, con sus cuatro variantes ---------- */
 let pick = 0, slotGone;
-function openPre() { pick = cur().slot; $('dset').close(); $('dpre').showModal(); list(); $('slots').querySelector('.on')?.scrollIntoView({ block: 'center' }); }
+function openPre(slot) { pick = typeof slot === 'number' ? slot : cur().slot; $('dset').close(); $('dpre').showModal(); list(); $('slots').querySelector('.on')?.scrollIntoView({ block: 'center' }); }
 function list() {
   slotGone?.abort(); slotGone = new AbortController();
-  const top = $('slots').scrollTop, sc = at(pick);
-  $('slots').replaceChildren(...Array.from({ length: SLOTS }, (_, n) => {
-    const x = at(n), b = el('button', 'sl' + (x ? '' : ' free') + (n === pick ? ' on' : '')); b.dataset.slot = n; b.gone = slotGone;
-    if (x) b.style.setProperty('--c', hue(x));
-    el('b', '', b).textContent = two(n); el('span', '', b).textContent = x ? x.name : '';
-    b.setAttribute('aria-label', two(n) + ' ' + (x ? x.name : 'vacío'));
-    b.onclick = async () => { pick = n; if (x) await go(x.id); list(); };
-    if (x) draggable(b, '.sl,.q', o => {
+  const top = $('slots').scrollTop, sc = at(pick), B = pick >> 2, L = ABC[pick & 3], here = bank(), map = new Map(S.scenes.map(x => [x.slot, x]));
+  $('slots').replaceChildren(...Array.from({ length: BANKN }, (_, n) => {
+    const m = [0, 1, 2, 3].map(k => map.get(n * 4 + k)), used = m.some(Boolean);
+    const h = el('button', 'bk' + (used ? '' : ' free') + (n === here ? ' now' : '')); h.textContent = two(n); h.dataset.bank = n; h.gone = slotGone;
+    h.setAttribute('aria-label', 'Preset ' + two(n) + (S.names[n] ? ' ' + S.names[n] : ''));
+    h.onclick = async () => { const x = m[pick & 3] || m.find(Boolean); pick = x ? x.slot : n * 4; if (x) await go(x.id); list(); };
+    if (used) draggable(h, '.bk', o => {     // mueve el preset completo
       if (!o) return;
-      if (o.dataset.q != null) return assign(+o.dataset.q, x.id);
-      const m = +o.dataset.slot, y = at(m); x.slot = m; if (y) y.slot = n; sort();
-      pick = m; save(); head(); list();
+      const t = +o.dataset.bank; for (const x of S.scenes) { const b = x.slot >> 2; if (b === n) x.slot += (t - n) * 4; else if (b === t) x.slot += (n - t) * 4; }
+      [S.names[n], S.names[t]] = [S.names[t], S.names[n]]; sort(); pick = t * 4 + (pick & 3); if (!at(pick)) pick = mates(t).find(Boolean).slot; save(); head(); list();
     });
-    return b;
-  }));
+    return [h, ...m.map((x, k) => {
+      const q = n * 4 + k, b = el('button', 'sl' + (x ? '' : ' free') + (q === pick ? ' on' : '')); b.dataset.slot = q; b.gone = slotGone;
+      if (x) b.style.setProperty('--c', hue(x));
+      el('b', '', b).textContent = ABC[k]; el('span', '', b).textContent = x ? x.name : '';
+      b.setAttribute('aria-label', code(q) + ' ' + (x ? x.name : 'libre'));
+      b.onclick = async () => { pick = q; if (x) await go(x.id); list(); };
+      if (x) draggable(b, '.sl', o => { if (!o) return; const to = +o.dataset.slot; moveTo(q, to); pick = to; list(); });
+      return b;
+    })];
+  }).flat());
   $('slots').scrollTop = top;
-  $('pt').textContent = `${two(pick)} está vacío`; $('pt').hidden = !!sc;
-  $('phint').textContent = sc ? `Toca un pad para ponerle ${two(pick)} ${sc.name}` : 'Elige un preset para asignarlo a un pad';
-  $('dq').classList.toggle('wait', !sc);
+  $('bt').textContent = 'Preset ' + two(B); $('vt').textContent = 'Variante ' + L + (sc ? '' : ' (libre)');
+  if (document.activeElement !== $('bname')) $('bname').value = S.names[B] || '';
   $('pused').hidden = !sc; $('pfree').hidden = !!sc;
   if (!sc) { $('pcopy').textContent = `Copiar aquí "${cur().name}"`; return; }
   if (document.activeElement !== $('pname')) $('pname').value = sc.name;
@@ -779,19 +776,20 @@ function list() {
   $('hues').replaceChildren(...HUES.map(([t, c], k) => { const b = el('button'); b.style.setProperty('--c', c); b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', sc.hue === k); b.onclick = () => { sc.hue = k; save(); head(); list(); }; return b; }));
   $('pdel').disabled = S.scenes.length < 2;
 }
+$('bname').oninput = e => { const t = e.target.value.trim(); if (t) S.names[pick >> 2] = t; else delete S.names[pick >> 2]; save(); head(); };
 async function create(name, chs, rv, h, vol) {
   const x = Object.assign(scene(name, chs, rv, vol), { slot: pick, hue: h });
   S.scenes.push(x); sort(); save(); await go(x.id); head(); list();
 }
 $('dch').addEventListener('close', () => { if ($('dpre').open) list(); });
-$('bcur').onclick = openPre; $('bpre').onclick = openPre;
-$('pname').oninput = e => { const x = at(pick); if (!x) return; x.name = e.target.value.trim() || 'Sin nombre'; save(); head(); $('slots').children[pick].querySelector('span').textContent = x.name; };
-$('pnew').onclick = () => create('Preset ' + two(pick), COLORS.map(none), undefined, pick % HUES.length);
+$('bcur').onclick = $('bpre').onclick = () => openPre();
+$('pname').oninput = e => { const x = at(pick); if (!x) return; x.name = e.target.value.trim() || 'Sin nombre'; save(); head(); $('slots').querySelector(`[data-slot="${pick}"] span`).textContent = x.name; };
+$('pnew').onclick = () => create('Variante ' + ABC[pick & 3], COLORS.map(none), undefined, [0, 5, 2, 4][pick & 3]);
 $('pcopy').onclick = () => create(cur().name, layers.map(grab), { pos: rev.pos, mute: rev.mute }, cur().hue, { pos: master.pos, mute: master.mute });
-twice($('pdel'), 'Eliminar', async () => {
+twice($('pdel'), 'Eliminar variante', async () => {
   const c = at(pick); if (!c || S.scenes.length < 2) return;
   if (c === cur()) { const i = S.scenes.indexOf(c); await go((S.scenes[i + 1] || S.scenes[i - 1]).id); if (cur() === c) return; }
-  S.scenes.splice(S.scenes.indexOf(c), 1); S.quick = S.quick.map(x => x === c.id ? null : x);
+  S.scenes.splice(S.scenes.indexOf(c), 1); if (!mates(pick >> 2).some(Boolean)) delete S.names[pick >> 2];
   save(); head(); list();
 });
 
@@ -895,7 +893,7 @@ function library() {
   $('lib').replaceChildren(...[...files].map(([id, f]) => {
     const n = S.scenes.filter(sc => needs(sc).has(id)).length, li = el('li');
     const t = el('span', '', li); t.textContent = f.name;
-    el('small', '', t).textContent = `${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB · ${n ? `en ${n} preset${n > 1 ? 's' : ''}` : 'sin uso'}`;
+    el('small', '', t).textContent = `${(f.file.size / 1048576).toFixed(1).replace('.', ',')} MB · ${n ? `en ${n} variante${n > 1 ? 's' : ''}` : 'sin uso'}`;
     twice(el('button', '', li), 'Borrar', async () => {
       if (busy || going) return;
       S.scenes.forEach(sc => sc.ch.forEach(c => { if (c.snd === id) Object.assign(c, none()); }));
@@ -964,7 +962,7 @@ modeButtons();
 function channels() {
   $('mix').style.setProperty('--n', nch);
   layers.forEach(l => { l.el.hidden = l.i >= nch; });
-  $('nch').replaceChildren(...[4, 5].map(n => {
+  $('nch').replaceChildren(...[3, 4, 5].map(n => {
     const b = document.createElement('button'); b.textContent = n + ' canales'; b.setAttribute('aria-pressed', n === nch);
     b.onclick = () => { nch = n; channels(); layers.forEach(paint); save(); head(); };
     return b;
