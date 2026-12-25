@@ -43,4 +43,12 @@ Tus sonidos se guardan solo en el dispositivo. No funciona en iPhone ni iPad.
 
 Hay una APK de prueba, con menos latencia, en [Releases](https://github.com/fortegaseguel/NoDAW-Keys/releases). El código está en `android/` y usa los mismos archivos de la interfaz.
 
+> ⚠️ **Es una versión de prueba, no la definitiva.** Descárgala solo desde los Releases de este repositorio y usa la más reciente; las anteriores quedan como historial.
+>
+> Está firmada con una llave de prueba que es pública (`android/prueba.jks`). Por eso la firma **no demuestra quién hizo la APK**: no instales copias que lleguen por otros sitios, mensajes o grupos. La versión definitiva tendrá una llave privada y se instalará como una app aparte.
+
 Para compilarla: `ANDROID_NDK=/ruta/al/ndk android/motores.sh` y luego `gradle -p android assembleRelease`. GitHub lo hace solo con cada cambio.
+
+## Licencias
+
+`LICENSE-barlow.txt` (OFL 1.1) cubre solo la tipografía Barlow Condensed y `LICENSE-spessasynth.txt` (Apache 2.0) solo el motor de sonido de la versión web. Ninguna de las dos se aplica al resto del proyecto, que por ahora no tiene una licencia propia publicada.
